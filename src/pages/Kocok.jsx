@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { repo } from '../db/repo'
-import { kocokAdilPerWilayah } from '../lib/fairShuffle'
+import { kocokAdilPerWilayah, kocokSatuWilayah } from '../lib/fairShuffle'
 import { teksWhatsApp } from '../lib/format'
 import BadgeKeramaian from '../components/BadgeKeramaian'
 import ConfirmDialog from '../components/ConfirmDialog'
@@ -16,6 +16,7 @@ export default function Kocok() {
   const [selected, setSelected] = useState({})
   const [hasil, setHasil] = useState(null)
   const [animating, setAnimating] = useState(false)
+  const [animatingWilayah, setAnimatingWilayah] = useState(null)
   const [toast, setToast] = useState('')
   const [confirmOpen, setConfirmOpen] = useState(false)
   const [pendingSave, setPendingSave] = useState(false)
@@ -64,6 +65,34 @@ export default function Kocok() {
       setAnimating(false)
       notify('Pengocokan selesai per wilayah')
     }, 1500)
+  }
+
+  const runShuffleWilayah = (w) => {
+    const supports = users.filter((user) => selected[user.id])
+    const usersWilayah = supports.filter((u) => u.wilayah_id === w.id)
+    if (!usersWilayah.length) return notify(`Pilih sedikitnya satu support hadir di wilayah ${w.nama}`)
+    const rsWilayah = rsList.filter((rs) => rs.wilayah_id === w.id)
+    if (!rsWilayah.length) return notify(`Belum ada rumah sakit aktif di wilayah ${w.nama}`)
+
+    const riwayat = repo.historyWindow(days)
+    setAnimatingWilayah(w.id)
+    window.setTimeout(() => {
+      const { detail } = kocokSatuWilayah({
+        wilayah: w,
+        rumahSakit: rsWilayah,
+        supports: usersWilayah,
+        riwayat,
+      })
+
+      if (!detail.length) {
+        setAnimatingWilayah(null)
+        return notify(`Tidak ada hasil untuk wilayah ${w.nama}`)
+      }
+
+      setHasil((old) => [...(old ?? []).filter((h) => h.wilayah_id !== w.id), ...detail])
+      setAnimatingWilayah(null)
+      notify(`Hasil kocok wilayah ${w.nama} berhasil`)
+    }, 1000)
   }
 
   const executeSave = async () => {
@@ -122,11 +151,67 @@ export default function Kocok() {
           </div>
         </div>
       </section>
-      <button className="btn-kocok w-full md:w-auto" onClick={runShuffle} disabled={animating}>
-        {animating ? 'Sedang mengocok...' : 'Mulai Pengocokan'}
-      </button>
+      <section className="mb-6">
+        <h2 className="mb-3 text-sm font-bold uppercase tracking-[0.12em] text-body">Pengocokan per Wilayah</h2>
+        <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-3">
+          {wilayahList
+            .filter((w) => w.aktif === 1)
+            .map((w) => {
+              const rsWilayah = rsList.filter((rs) => rs.wilayah_id === w.id)
+              const usersWilayah = users.filter((u) => selected[u.id] && u.wilayah_id === w.id)
+              const sudah = hasil ? hasil.some((h) => h.wilayah_id === w.id) : false
+              return (
+                <section key={w.id} className="card p-4">
+                  <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+                    <div>
+                      <p className="font-bold">{w.nama}</p>
+                      <p className="text-xs text-body">{rsWilayah.length} RS • {usersWilayah.length} support hadir</p>
+                    </div>
+                    <button
+                      className="btn-kocok"
+                      onClick={() => runShuffleWilayah(w)}
+                      disabled={animatingWilayah === w.id || !rsWilayah.length || !usersWilayah.length}
+                    >
+                      {animatingWilayah === w.id ? 'Mengocok...' : sudah ? 'Kocok Ulang' : 'Kocok'}
+                    </button>
+                  </div>
+                </section>
+              )
+            })}
+        </div>
+        <p className="mt-3 text-xs text-body">Setiap wilayah dapat di-generate secara terpisah (misal 4 wilayah = kocok 4 kali). Hasil ditumpuk per wilayah.</p>
+      </section>
 
-      {animating && <div className="mt-6 grid gap-3 md:grid-cols-2 lg:grid-cols-3">{rsList.map((rs) => <div key={rs.id} className="card animate-pulse"><p className="text-sm font-bold">{rs.nama}</p><div className="mt-3 h-8 w-28 rounded-lg bg-green-soft"/><p className="mt-3 text-xs text-body">Mengocok nama...</p></div>)}</div>}
+      <section className="mb-6">
+        <button className="btn-kocok w-full md:w-auto" onClick={runShuffle} disabled={animating}>
+          {animating ? 'Sedang mengocok semua...' : 'Kocok Semua Wilayah Sekaligus'}
+        </button>
+      </section>
+
+      {animatingWilayah && (
+        <div className="mt-6 grid gap-3 md:grid-cols-2 lg:grid-cols-3">
+          {rsList
+            .filter((rs) => rs.wilayah_id === animatingWilayah)
+            .map((rs) => (
+              <div key={rs.id} className="card animate-pulse">
+                <p className="text-sm font-bold">{rs.nama}</p>
+                <div className="mt-3 h-8 w-28 rounded-lg bg-green-soft" />
+                <p className="mt-3 text-xs text-body">Mengocok nama...</p>
+              </div>
+            ))}
+        </div>
+      )}
+      {animating && (
+        <div className="mt-6 grid gap-3 md:grid-cols-2 lg:grid-cols-3">
+          {rsList.map((rs) => (
+            <div key={rs.id} className="card animate-pulse">
+              <p className="text-sm font-bold">{rs.nama}</p>
+              <div className="mt-3 h-8 w-28 rounded-lg bg-green-soft" />
+              <p className="mt-3 text-xs text-body">Mengocok nama...</p>
+            </div>
+          ))}
+        </div>
+      )}
       {!animating && hasil && <div className="mt-6">
         {hasilByWilayah.length > 0 ? (
           hasilByWilayah.map((wilayahGroup) => (

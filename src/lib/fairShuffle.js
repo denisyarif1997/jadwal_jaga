@@ -52,25 +52,42 @@ export function kocokAdil({ rumahSakit, supports, riwayat }) {
   return hasil
 }
 
+export function kocokSatuWilayah({ wilayah, rumahSakit, supports, riwayat }) {
+  const rsWilayah = rumahSakit.filter((rs) => rs.wilayah_id === wilayah.id)
+  const usersWilayah = supports.filter((u) => u.wilayah_id === wilayah.id)
+
+  if (!rsWilayah.length || !usersWilayah.length) return { hasil: [], detail: [] }
+
+  const hasilWilayah = kocokAdil({
+    rumahSakit: rsWilayah,
+    supports: usersWilayah,
+    riwayat,
+  })
+
+  const detail = hasilWilayah.map((item) => ({
+    ...item,
+    wilayah_id: wilayah.id,
+    wilayah_nama: wilayah.nama,
+  }))
+
+  return { hasil: hasilWilayah, detail }
+}
+
 export function kocokAdilPerWilayah({ wilayahs, rumahSakit, supports, riwayat }) {
   const hasil = []
   const detail = []
 
   for (const w of wilayahs) {
-    const rsWilayah = rumahSakit.filter((rs) => rs.wilayah_id === w.id)
-    const usersWilayah = supports.filter((u) => u.wilayah_id === w.id)
-
-    if (!rsWilayah.length || !usersWilayah.length) continue
-
-    const hasilWilayah = kocokAdil({
-      rumahSakit: rsWilayah,
-      supports: usersWilayah,
+    const { detail: detailWilayah } = kocokSatuWilayah({
+      wilayah: w,
+      rumahSakit,
+      supports,
       riwayat,
     })
 
-    for (const item of hasilWilayah) {
+    for (const item of detailWilayah) {
       hasil.push(item)
-      detail.push({ ...item, wilayah_id: w.id, wilayah_nama: w.nama })
+      detail.push(item)
     }
   }
 
