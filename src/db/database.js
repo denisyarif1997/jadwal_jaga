@@ -85,6 +85,55 @@ export async function resetDb() {
   await persist()
 }
 
+export async function importRumahSakit(rows) {
+  let added = 0
+  let updated = 0
+
+  db.run('BEGIN')
+  try {
+    for (const row of rows) {
+      let wilayahId = null
+      if (row.wilayah) {
+        const wilayahRows = db.exec(
+          'SELECT id FROM wilayah WHERE lower(trim(nama)) = lower(trim(?)) LIMIT 1',
+          [row.wilayah],
+        )[0]?.values
+        if (wilayahRows?.length) {
+          wilayahId = wilayahRows[0][0]
+        } else {
+          db.run('INSERT INTO wilayah(nama,aktif) VALUES(?,1)', [row.wilayah.trim()])
+          const inserted = db.exec('SELECT last_insert_rowid()')[0].values[0][0]
+          wilayahId = inserted
+        }
+      }
+
+      const existing = db.exec(
+        'SELECT id FROM rumah_sakit WHERE lower(trim(iprs)) = lower(trim(?)) LIMIT 1',
+        [row.iprs],
+      )[0]?.values
+      if (existing?.length) {
+        db.run(
+          'UPDATE rumah_sakit SET nama=?,iprs=?,tingkat_keramaian_grup=?,wilayah_id=?,aktif=? WHERE id=?',
+          [row.nama, row.iprs, row.grup, wilayahId, row.aktif, existing[0][0]],
+        )
+        updated++
+      } else {
+        db.run(
+          'INSERT INTO rumah_sakit(nama,iprs,tingkat_keramaian_grup,wilayah_id,aktif) VALUES(?,?,?,?,?)',
+          [row.nama, row.iprs, row.grup, wilayahId, row.aktif],
+        )
+        added++
+      }
+    }
+    db.run('COMMIT')
+  } catch (error) {
+    db.run('ROLLBACK')
+    throw error
+  }
+  await persist()
+  return { added, updated }
+}
+
 export async function saveJagaBatch(batchId, tanggal, hasil) {
   db.run('BEGIN')
   try {

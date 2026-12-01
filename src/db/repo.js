@@ -1,4 +1,4 @@
-import { exec, query, saveJagaBatch } from './database'
+import { exec, importRumahSakit, query, saveJagaBatch } from './database'
 
 export const repo = {
   users: () => query(
@@ -24,6 +24,7 @@ export const repo = {
   updateRS: (id, nama, iprs, grup, wilayahId, aktif) =>
     exec('UPDATE rumah_sakit SET nama=?,iprs=?,tingkat_keramaian_grup=?,wilayah_id=?,aktif=? WHERE id=?', [nama, iprs, grup, wilayahId, aktif, id]),
   deleteRS: (id) => exec('DELETE FROM rumah_sakit WHERE id=?', [id]),
+  importRS: importRumahSakit,
 
   activeRS: () => query(
     `SELECT r.*, w.nama AS wilayah_nama
