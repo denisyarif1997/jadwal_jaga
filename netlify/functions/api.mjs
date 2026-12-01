@@ -1,5 +1,5 @@
 import { createHmac, timingSafeEqual } from 'node:crypto'
-import { createClient } from '@libsql/client'
+import { createClient } from '@libsql/client/http'
 
 const SESSION_COOKIE = 'pic_jaga_session'
 const SESSION_SECONDS = 12 * 60 * 60

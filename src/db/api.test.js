@@ -1,4 +1,10 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
+
+vi.mock('@libsql/client/http', async () => {
+  const actual = await vi.importActual('@libsql/client')
+  return { createClient: actual.createClient }
+})
+
 import { handler } from '../../netlify/functions/api.mjs'
 
 describe('Turso API authentication and data access', () => {
