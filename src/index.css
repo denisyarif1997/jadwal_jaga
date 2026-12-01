@@ -169,3 +169,49 @@ table select { display: inline-block; width: auto; }
   .mobile-brand { display: none; }
   .mobile-nav { display: none; }
 }
+
+@media (max-width: 767px) {
+  .page-title { font-size: 25px; }
+  .rs-import-actions button { min-width: 0; padding: 10px 12px; }
+  .rs-form { padding: 16px; }
+  .rs-table-wrap { overflow: visible; border: 0; background: transparent; box-shadow: none; }
+  .rs-table { display: block; min-width: 0; }
+  .rs-table thead { display: none; }
+  .rs-table tbody { display: grid; gap: 12px; }
+  .rs-table tbody tr {
+    display: block;
+    overflow: hidden;
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    background: var(--card);
+    box-shadow: var(--shadow-card);
+  }
+  .rs-table tbody tr:hover { background: var(--card); }
+  .rs-table td {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    min-height: 46px;
+    border-bottom: 1px solid var(--border);
+    padding: 9px 12px;
+    text-align: right;
+    overflow-wrap: anywhere;
+  }
+  .rs-table td::before {
+    flex: 0 0 76px;
+    color: var(--green-dark);
+    content: attr(data-label);
+    font-size: 11px;
+    font-weight: 700;
+    text-align: left;
+  }
+  .rs-table td[data-label="Nama"] { font-size: 15px; }
+  .rs-table td[data-label="Keramaian"] select,
+  .rs-table td[data-label="Wilayah"] select { max-width: 145px; }
+  .rs-table td[data-label="Keramaian"] .inline-flex,
+  .rs-wilayah-name { display: none; }
+  .rs-table td.rs-actions { justify-content: flex-end; border-bottom: 0; }
+  .rs-table td.rs-actions::before { margin-right: auto; }
+  .rs-table td.rs-actions .btn-link { min-height: 36px; padding-inline: 12px; }
+}

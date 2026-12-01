@@ -1,16 +1,49 @@
-# React + Vite
+# PIC Jaga
 
-This template provides a minimal setup to get React working in Vite with HMR and some Oxlint rules.
+Aplikasi penjadwalan PIC jaga menggunakan React, Netlify Functions, dan Turso/libSQL.
+Browser tidak menyimpan salinan database utama; seluruh data aplikasi dibaca dan ditulis ke Turso melalui API Netlify.
 
-Currently, two official plugins are available:
+## Konfigurasi Netlify
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+Tambahkan environment variables berikut di **Site configuration → Environment variables**:
 
-## React Compiler
+| Variable | Isi |
+| --- | --- |
+| `TURSO_DATABASE_URL` | `libsql://jjagadii-denisyarif1997.aws-ap-northeast-1.turso.io` |
+| `TURSO_AUTH_TOKEN` | Auth token dari database Turso |
+| `ADMIN_USERNAME` | Username login admin |
+| `ADMIN_PASSWORD` | Password admin yang kuat |
+| `SESSION_SECRET` | Secret acak minimal 32 karakter untuk menandatangani sesi |
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+Jangan masukkan auth token atau password ke source code, file frontend, atau chat. Setelah environment variables disimpan, deploy ulang situs. Tabel Turso dibuat otomatis saat API pertama kali dipakai; database kosong akan diisi data contoh seperti versi aplikasi sebelumnya.
 
-## Expanding the Oxlint configuration
+Login admin yang dipakai aplikasi ini memakai satu akun dari `ADMIN_USERNAME` dan `ADMIN_PASSWORD`. Cookie sesi bersifat HttpOnly, Secure, dan SameSite.
 
-If you are developing a production application, we recommend using TypeScript with type-aware lint rules enabled. Check out the [TS template](https://github.com/vitejs/vite/tree/main/packages/create-vite/template-react-ts) for information on how to integrate TypeScript and Oxlint's TypeScript related rules in your project.
+## Memindahkan data dari versi lama
+
+Data versi lama tersimpan di browser yang menggunakannya. Setelah deploy versi Turso:
+
+1. Login di browser lama yang menyimpan data tersebut.
+2. Buka **Backup & Pemulihan**.
+3. Pilih **Pindahkan data lokal browser** untuk mengirim database lokal ke Turso, atau import file `.sqlite` yang diekspor dari versi lama.
+4. Import mengganti seluruh data yang sudah ada di Turso. Unduh backup terlebih dahulu jika database sudah berisi data penting.
+
+Sesudah migrasi, semua perangkat yang login akan memakai database Turso bersama.
+
+## Pengembangan lokal
+
+Salin `.env.example` menjadi `.env`, lalu isi URL, auth token Turso, username/password admin, dan session secret. File `.env` diabaikan Git dan jangan dibagikan.
+
+```sh
+npm run dev
+```
+
+Perintah ini menjalankan Vite melalui Netlify CLI agar route function `/api` tersedia. Alamat lokalnya `http://localhost:8888`. Jangan jalankan `npm run dev:vite` untuk menguji database; perintah itu hanya menjalankan Vite tanpa Netlify Functions.
+
+## Pemeriksaan
+
+```sh
+npm test
+npm run lint
+npm run build
+```

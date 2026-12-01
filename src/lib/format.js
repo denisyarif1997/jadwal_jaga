@@ -20,14 +20,20 @@ export function formatTanggalHari(value) {
 }
 
 export function teksWhatsApp(tanggal, items, rsMap, userMap) {
-  const icons = { hijau: '🟢', kuning: '🟡', merah: '🔴' }
   const lines = [`*PIC Jaga Support — ${formatTanggalHari(tanggal)}*`]
-  items.forEach((item) => {
+  const sortedItems = [...items].sort((a, b) =>
+    (userMap.get(a.user_id)?.nama ?? '').localeCompare(
+      userMap.get(b.user_id)?.nama ?? '',
+      'id',
+      { sensitivity: 'base' },
+    ),
+  )
+  sortedItems.forEach((item) => {
     const rs = rsMap.get(item.rumah_sakit_id)
     const user = userMap.get(item.user_id)
     if (rs && user) {
       const wilayah = item.wilayah_nama ?? rs.wilayah_nama ?? '-'
-      lines.push(`${icons[rs.tingkat_keramaian_grup]} ${rs.nama} (${rs.iprs}) [${wilayah}]: ${user.nama}`)
+      lines.push(`${rs.nama} [${wilayah}]: ${user.nama}`)
     }
   })
   return lines.join('\n')

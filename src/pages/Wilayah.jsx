@@ -10,10 +10,15 @@ export default function Wilayah() {
   const [error, setError] = useState('')
   const [toast, setToast] = useState('')
   const [deleteId, setDeleteId] = useState(null)
-  const load = () => setRows(repo.wilayahAll())
-  useEffect(load, [])
-
   const notify = (message) => { setToast(message); setTimeout(() => setToast(''), 2600) }
+  const load = async () => {
+    try {
+      setRows(await repo.wilayahAll())
+    } catch (cause) {
+      setError(cause.message)
+    }
+  }
+  useEffect(() => { load().catch((cause) => setError(cause.message)) }, [])
   const submit = async (event) => {
     event.preventDefault()
     setError('')
@@ -24,6 +29,18 @@ export default function Wilayah() {
       setForm({ id: null, nama: '', aktif: 1 })
       load(); refresh(); notify(form.id ? 'Wilayah diperbarui' : 'Wilayah ditambahkan')
     } catch (cause) { setError(cause.message.includes('UNIQUE') ? 'Nama wilayah sudah digunakan' : cause.message) }
+  }
+
+  const deleteWilayah = async () => {
+    try {
+      await repo.deleteWilayah(deleteId)
+      setDeleteId(null)
+      await load()
+      refresh()
+      notify('Wilayah dihapus')
+    } catch (cause) {
+      setError(cause.message)
+    }
   }
 
   return (
@@ -37,7 +54,7 @@ export default function Wilayah() {
       </form>
       <div className="mt-5 overflow-x-auto rounded-2xl border border-slate-200 bg-white"><table className="table"><thead><tr><th>Nama</th><th>Status</th><th></th></tr></thead><tbody>{rows.map((row) => <tr key={row.id}><td className="font-medium">{row.nama}</td><td><span className={`badge-neutral rounded-full px-2 py-1 text-xs ${row.aktif ? 'bg-green-100 text-green-800' : 'bg-red-100 text-red-800'}`}>{row.aktif ? 'Aktif' : 'Nonaktif'}</span></td><td className="text-right"><button className="btn-link" onClick={() => setForm({ ...row })}>Edit</button><button className="btn-link text-red-600" onClick={() => setDeleteId(row.id)}>Hapus</button></td></tr>)}</tbody></table>{!rows.length && <div className="empty-state">Belum ada wilayah.</div>}</div>
       {toast && <div className="toast">{toast}</div>}
-      <ConfirmDialog open={!!deleteId} title="Hapus wilayah?" message="Rumah sakit yang terhubung dengan wilayah ini akan dikosongkan wilayahnya." destructive confirmText="Hapus" onConfirm={async () => { await repo.deleteWilayah(deleteId); setDeleteId(null); load(); refresh(); notify('Wilayah dihapus') }} onCancel={() => setDeleteId(null)}/>
+      <ConfirmDialog open={!!deleteId} title="Hapus wilayah?" message="Rumah sakit yang terhubung dengan wilayah ini akan dikosongkan wilayahnya." destructive confirmText="Hapus" onConfirm={deleteWilayah} onCancel={() => setDeleteId(null)}/>
     </div>
   )
 }

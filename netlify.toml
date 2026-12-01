@@ -2,7 +2,19 @@
   command = "npm run build"
   publish = "dist"
 
+[build.environment]
+  NODE_VERSION = "22"
+
+[functions]
+  directory = "netlify/functions"
+  node_bundler = "esbuild"
+
+[dev]
+  command = "npm run dev:vite"
+  targetPort = 5174
+  port = 8888
+
 [[redirects]]
-  from = "/*"
-  to = "/index.html"
+  from = "/api"
+  to = "/.netlify/functions/api"
   status = 200

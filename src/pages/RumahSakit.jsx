@@ -18,13 +18,17 @@ export default function RumahSakit() {
   const inputRef = useRef(null)
   const [pendingImport, setPendingImport] = useState([])
   const [confirmImport, setConfirmImport] = useState(false)
-  const load = () => {
-    setRows(repo.rumahSakit())
-    setWilayah(repo.wilayahAll())
-  }
-  useEffect(load, [])
-
   const notify = (message) => { setToast(message); setTimeout(() => setToast(''), 2600) }
+  const load = async () => {
+    try {
+      const [hospitals, wilayahRows] = await Promise.all([repo.rumahSakit(), repo.wilayahAll()])
+      setRows(hospitals)
+      setWilayah(wilayahRows)
+    } catch (error) {
+      notify(error.message)
+    }
+  }
+  useEffect(() => { load().catch((error) => notify(error.message)) }, [])
   const submit = async (event) => {
     event.preventDefault()
     setError('')
@@ -35,6 +39,30 @@ export default function RumahSakit() {
       setForm({ id: null, nama: '', iprs: '', tingkat_keramaian_grup: 'hijau', wilayah_id: '', aktif: 1 })
       load(); refresh(); notify(form.id ? 'Rumah sakit diperbarui' : 'Rumah sakit ditambahkan')
     } catch (cause) { setError(cause.message.includes('UNIQUE') ? 'IPRS sudah digunakan' : cause.message) }
+  }
+
+  const updateHospital = async (row, changes, message) => {
+    try {
+      const value = (key) => Object.prototype.hasOwnProperty.call(changes, key) ? changes[key] : row[key]
+      await repo.updateRS(row.id, value('nama'), value('iprs'), value('tingkat_keramaian_grup'), value('wilayah_id'), value('aktif'))
+      await load()
+      refresh()
+      if (message) notify(message)
+    } catch (error) {
+      notify(error.message)
+    }
+  }
+
+  const deleteHospital = async () => {
+    try {
+      await repo.deleteRS(deleteId)
+      setDeleteId(null)
+      await load()
+      refresh()
+      notify('Rumah sakit dihapus')
+    } catch (error) {
+      notify(error.message)
+    }
   }
 
   const exportCsv = () => {
@@ -169,17 +197,17 @@ export default function RumahSakit() {
 
   return (
     <div>
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <h1 className="page-title">Rumah Sakit</h1>
-        <div className="flex gap-2">
+        <div className="rs-import-actions grid grid-cols-2 gap-2 sm:flex">
           <input ref={inputRef} type="file" accept=".csv,text/csv" className="hidden" onChange={chooseImportFile}/>
-          <button type="button" className="btn-secondary" onClick={() => inputRef.current?.click()}>⬆ Import</button>
-          <button type="button" className="btn-secondary" onClick={downloadImportTemplate}>Unduh Template</button>
-          <button type="button" className="btn-secondary" onClick={exportCsv}>⬇ Export CSV</button>
+          <button type="button" className="btn-secondary w-full px-3 sm:w-auto sm:px-5" onClick={() => inputRef.current?.click()}>⬆ Import</button>
+          <button type="button" className="btn-secondary w-full px-3 sm:w-auto sm:px-5" onClick={downloadImportTemplate}>Unduh Template</button>
+          <button type="button" className="btn-secondary col-span-2 w-full px-3 sm:col-span-1 sm:w-auto sm:px-5" onClick={exportCsv}>⬇ Export CSV</button>
         </div>
       </div>
       <p className="mt-2 text-sm text-slate-500">Template berisi kolom Nama, IPRS, Keramaian (hijau/kuning/merah), Wilayah, Aktif (Aktif/Nonaktif), dan satu baris contoh. Hapus atau ganti baris contoh sebelum import.</p>
-      <form className="card mt-5 grid gap-3 md:grid-cols-4" onSubmit={submit}>
+      <form className="card rs-form mt-5 grid gap-3 md:grid-cols-4" onSubmit={submit}>
         <label><span className="label">Nama RS</span><input className="input" value={form.nama} onChange={(e) => setForm({ ...form, nama: e.target.value })}/></label>
         <label><span className="label">Kode IPRS</span><input className="input" value={form.iprs} onChange={(e) => setForm({ ...form, iprs: e.target.value })}/></label>
         <label><span className="label">Keramaian</span><select className="input" value={form.tingkat_keramaian_grup} onChange={(e) => setForm({ ...form, tingkat_keramaian_grup: e.target.value })}><option value="hijau">Hijau</option><option value="kuning">Kuning</option><option value="merah">Merah</option></select></label>
@@ -187,10 +215,33 @@ export default function RumahSakit() {
         <div className="md:col-span-4 flex items-end gap-2"><button className="btn-primary flex-1" type="submit">{form.id ? 'Simpan' : 'Tambah'}</button>{form.id && <button type="button" className="btn-secondary" onClick={() => setForm({ id: null, nama: '', iprs: '', tingkat_keramaian_grup: 'hijau', wilayah_id: '', aktif: 1 })}>Batal</button>}</div>
         {error && <p className="text-sm text-red-600 md:col-span-4">{error}</p>}
       </form>
-      <div className="mt-5 flex flex-wrap gap-2"><input className="input max-w-xs" placeholder="Cari nama atau IPRS..." value={search} onChange={(e) => setSearch(e.target.value)}/><select className="input max-w-xs" value={filter} onChange={(e) => setFilter(e.target.value)}><option value="">Semua warna</option><option value="hijau">Hijau</option><option value="kuning">Kuning</option><option value="merah">Merah</option></select></div>
-      <div className="mt-3 overflow-x-auto rounded-2xl border border-slate-200 bg-white"><table className="table"><thead><tr><th>Nama</th><th>IPRS</th><th>Keramaian</th><th>Wilayah</th><th>Aktif</th><th></th></tr></thead><tbody>{visible.map((row) => <tr key={row.id}><td className="font-medium">{row.nama}</td><td>{row.iprs}</td><td><select className="rounded-lg border border-slate-200 px-2 py-1" value={row.tingkat_keramaian_grup} onChange={async (e) => { await repo.updateRS(row.id, row.nama, row.iprs, e.target.value, row.wilayah_id, row.aktif); load(); refresh(); notify('Warna keramaian diperbarui') }}><option value="hijau">Hijau</option><option value="kuning">Kuning</option><option value="merah">Merah</option></select> <BadgeKeramaian value={row.tingkat_keramaian_grup}/></td><td><select className="rounded-lg border border-slate-200 px-2 py-1 text-sm" value={row.wilayah_id || ''} onChange={async (e) => { await repo.updateRS(row.id, row.nama, row.iprs, row.tingkat_keramaian_grup, e.target.value || null, row.aktif); load(); refresh(); notify('Wilayah diperbarui') }}><option value="">-</option>{wilayah.map((w) => <option key={w.id} value={w.id}>{w.nama}</option>)}</select> <span className="text-xs text-slate-400">{row.wilayah_nama || '-'}</span></td><td><label className="toggle"><input type="checkbox" checked={!!row.aktif} onChange={async (e) => { await repo.updateRS(row.id, row.nama, row.iprs, row.tingkat_keramaian_grup, row.wilayah_id, e.target.checked ? 1 : 0); load(); refresh() }}/><span/></label></td><td className="text-right"><button className="btn-link" onClick={() => setForm({ ...row })}>Edit</button><button className="btn-link text-red-600" onClick={() => setDeleteId(row.id)}>Hapus</button></td></tr>)}</tbody></table>{!visible.length && <div className="empty-state">Tidak ada rumah sakit ditemukan.</div>}</div>
+      <div className="mt-5 grid gap-2 sm:grid-cols-2 md:flex">
+        <input className="input w-full sm:max-w-none md:max-w-xs" placeholder="Cari nama atau IPRS..." value={search} onChange={(e) => setSearch(e.target.value)}/>
+        <select className="input w-full sm:max-w-none md:max-w-xs" value={filter} onChange={(e) => setFilter(e.target.value)}><option value="">Semua warna</option><option value="hijau">Hijau</option><option value="kuning">Kuning</option><option value="merah">Merah</option></select>
+      </div>
+      <div className="rs-table-wrap mt-3 overflow-x-auto rounded-2xl border border-slate-200 bg-white">
+        <table className="table rs-table">
+          <thead><tr><th>Nama</th><th>IPRS</th><th>Keramaian</th><th>Wilayah</th><th>Aktif</th><th>Aksi</th></tr></thead>
+          <tbody>{visible.map((row) => (
+            <tr key={row.id}>
+              <td className="font-medium" data-label="Nama">{row.nama}</td>
+              <td data-label="IPRS">{row.iprs}</td>
+              <td data-label="Keramaian">
+                <select aria-label={`Keramaian ${row.nama}`} className="rounded-lg border border-slate-200 px-2 py-1" value={row.tingkat_keramaian_grup} onChange={(event) => updateHospital(row, { tingkat_keramaian_grup: event.target.value }, 'Warna keramaian diperbarui')}><option value="hijau">Hijau</option><option value="kuning">Kuning</option><option value="merah">Merah</option></select> <BadgeKeramaian value={row.tingkat_keramaian_grup}/>
+              </td>
+              <td data-label="Wilayah">
+                <select aria-label={`Wilayah ${row.nama}`} className="rounded-lg border border-slate-200 px-2 py-1 text-sm" value={row.wilayah_id || ''} onChange={(event) => updateHospital(row, { wilayah_id: event.target.value || null }, 'Wilayah diperbarui')}><option value="">-</option>{wilayah.map((w) => <option key={w.id} value={w.id}>{w.nama}</option>)}</select>
+                <span className="rs-wilayah-name text-xs text-slate-400">{row.wilayah_nama || '-'}</span>
+              </td>
+              <td data-label="Aktif"><label className="toggle"><input aria-label={`Status aktif ${row.nama}`} type="checkbox" checked={!!row.aktif} onChange={(event) => updateHospital(row, { aktif: event.target.checked ? 1 : 0 })}/><span/></label></td>
+              <td className="rs-actions text-right" data-label="Aksi"><button className="btn-link" onClick={() => setForm({ ...row })}>Edit</button><button className="btn-link text-red-600" onClick={() => setDeleteId(row.id)}>Hapus</button></td>
+            </tr>
+          ))}</tbody>
+        </table>
+        {!visible.length && <div className="empty-state">Tidak ada rumah sakit ditemukan.</div>}
+      </div>
       {toast && <div className="toast">{toast}</div>}
-      <ConfirmDialog open={!!deleteId} title="Hapus rumah sakit?" message="Hasil jaga yang terhubung dengan rumah sakit ini juga akan terhapus." destructive confirmText="Hapus" onConfirm={async () => { await repo.deleteRS(deleteId); setDeleteId(null); load(); refresh(); notify('Rumah sakit dihapus') }} onCancel={() => setDeleteId(null)}/>
+      <ConfirmDialog open={!!deleteId} title="Hapus rumah sakit?" message="Hasil jaga yang terhubung dengan rumah sakit ini juga akan terhapus." destructive confirmText="Hapus" onConfirm={deleteHospital} onCancel={() => setDeleteId(null)}/>
       <ConfirmDialog
         open={confirmImport}
         title="Import data rumah sakit?"

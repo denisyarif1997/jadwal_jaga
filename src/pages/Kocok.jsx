@@ -19,25 +19,32 @@ export default function Kocok() {
   const [animatingWilayah, setAnimatingWilayah] = useState(null)
   const [toast, setToast] = useState('')
   const [confirmOpen, setConfirmOpen] = useState(false)
-  const [pendingSave, setPendingSave] = useState(false)
 
-  const load = () => {
-    const activeUsers = repo.activeSupport()
-    const activeRS = repo.activeRS()
-    const wilayahs = repo.wilayah()
-    setUsers(activeUsers)
-    setRsList(activeRS)
-    setWilayahList(wilayahs)
-    setSelected(Object.fromEntries(activeUsers.map((user) => [user.id, true])))
+  const load = async () => {
+    try {
+      const [activeUsers, activeRS, wilayahs] = await Promise.all([
+        repo.activeSupport(),
+        repo.activeRS(),
+        repo.wilayah(),
+      ])
+      setUsers(activeUsers)
+      setRsList(activeRS)
+      setWilayahList(wilayahs)
+      setSelected(Object.fromEntries(activeUsers.map((user) => [user.id, true])))
+    } catch (error) {
+      notify(error.message)
+    }
   }
-  useEffect(load, [])
 
   const notify = (message) => {
     setToast(message)
     window.setTimeout(() => setToast(''), 2600)
   }
+  useEffect(() => {
+    load().catch((error) => notify(error.message))
+  }, [])
 
-  const runShuffle = () => {
+  const runShuffle = async () => {
     const supports = users.filter((user) => selected[user.id])
     if (!supports.length) return notify('Pilih sedikitnya satu support yang hadir')
     if (!rsList.length) return notify('Belum ada rumah sakit aktif')
@@ -45,7 +52,12 @@ export default function Kocok() {
     const wilayahs = wilayahList.filter((w) => w.aktif === 1)
     if (!wilayahs.length) return notify('Belum ada master wilayah. Tambah dulu di menu Wilayah.')
 
-    const riwayat = repo.historyWindow(days)
+    let riwayat
+    try {
+      riwayat = await repo.historyWindow(days)
+    } catch (error) {
+      return notify(error.message)
+    }
     setAnimating(true)
     setHasil(null)
     window.setTimeout(() => {
@@ -67,14 +79,19 @@ export default function Kocok() {
     }, 1500)
   }
 
-  const runShuffleWilayah = (w) => {
+  const runShuffleWilayah = async (w) => {
     const supports = users.filter((user) => selected[user.id])
     const usersWilayah = supports.filter((u) => u.wilayah_id === w.id)
     if (!usersWilayah.length) return notify(`Pilih sedikitnya satu support hadir di wilayah ${w.nama}`)
     const rsWilayah = rsList.filter((rs) => rs.wilayah_id === w.id)
     if (!rsWilayah.length) return notify(`Belum ada rumah sakit aktif di wilayah ${w.nama}`)
 
-    const riwayat = repo.historyWindow(days)
+    let riwayat
+    try {
+      riwayat = await repo.historyWindow(days)
+    } catch (error) {
+      return notify(error.message)
+    }
     setAnimatingWilayah(w.id)
     window.setTimeout(() => {
       const { detail } = kocokSatuWilayah({
@@ -97,19 +114,25 @@ export default function Kocok() {
 
   const executeSave = async () => {
     if (!hasil) return
-    await repo.saveBatch(crypto.randomUUID(), tanggal, hasil)
-    refresh()
-    setPendingSave(false)
-    setConfirmOpen(false)
-    notify('Hasil kocok berhasil disimpan')
+    try {
+      await repo.saveBatch(crypto.randomUUID(), tanggal, hasil)
+      refresh()
+      setConfirmOpen(false)
+      notify('Hasil kocok berhasil disimpan')
+    } catch (error) {
+      notify(error.message)
+    }
   }
 
   const save = async () => {
     if (!hasil) return
-    if (repo.existingDate(tanggal).length) {
-      setPendingSave(true)
-      setConfirmOpen(true)
-    } else await executeSave()
+    try {
+      if ((await repo.existingDate(tanggal)).length) {
+        setConfirmOpen(true)
+      } else await executeSave()
+    } catch (error) {
+      notify(error.message)
+    }
   }
 
   const copyText = async () => {
@@ -241,7 +264,7 @@ export default function Kocok() {
       {!rsList.length && <div className="empty-state mt-6">Belum ada rumah sakit aktif. Tambahkan dulu di menu Rumah Sakit.</div>}
       {!wilayahList.length && <div className="empty-state mt-6">Belum ada master wilayah. Tambahkan dulu di menu Wilayah.</div>}
       {toast && <div className="toast-message fixed bottom-20 left-1/2 z-50 -translate-x-1/2 rounded-xl px-4 py-3 text-sm md:bottom-6">{toast}</div>}
-      <ConfirmDialog open={confirmOpen} title="Timpa hasil jaga?" message={`Tanggal ${tanggal} sudah memiliki hasil tersimpan. Menyimpan akan menghapus batch lama pada tanggal tersebut.`} confirmText="Ya, timpa" destructive onConfirm={executeSave} onCancel={() => { setConfirmOpen(false); setPendingSave(false) }}/>
+      <ConfirmDialog open={confirmOpen} title="Timpa hasil jaga?" message={`Tanggal ${tanggal} sudah memiliki hasil tersimpan. Menyimpan akan menghapus batch lama pada tanggal tersebut.`} confirmText="Ya, timpa" destructive onConfirm={executeSave} onCancel={() => setConfirmOpen(false)}/>
     </div>
   )
 }
