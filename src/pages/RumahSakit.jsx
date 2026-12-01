@@ -57,6 +57,19 @@ export default function RumahSakit() {
     notify('Data rumah sakit berhasil diekspor')
   }
 
+  const downloadImportTemplate = () => {
+    const csv = toCsv([
+      ['Nama', 'IPRS', 'Keramaian', 'Wilayah', 'Aktif'],
+      ['Contoh Rumah Sakit', 'CONTOH001', 'hijau', 'Wilayah 1', 'Aktif'],
+    ])
+    const url = URL.createObjectURL(new Blob(['\ufeff' + csv], { type: 'text/csv;charset=utf-8' }))
+    const link = document.createElement('a')
+    link.href = url
+    link.download = 'template-import-rumah-sakit.csv'
+    link.click()
+    URL.revokeObjectURL(url)
+  }
+
   const parseCsv = (text) => {
     const cleaned = text.replace(/^\ufeff/, '')
     const delimiter = (cleaned.match(/;/g)?.length || 0) > (cleaned.match(/,/g)?.length || 0) ? ';' : ','
@@ -161,9 +174,11 @@ export default function RumahSakit() {
         <div className="flex gap-2">
           <input ref={inputRef} type="file" accept=".csv,text/csv" className="hidden" onChange={chooseImportFile}/>
           <button type="button" className="btn-secondary" onClick={() => inputRef.current?.click()}>⬆ Import</button>
+          <button type="button" className="btn-secondary" onClick={downloadImportTemplate}>Unduh Template</button>
           <button type="button" className="btn-secondary" onClick={exportCsv}>⬇ Export CSV</button>
         </div>
       </div>
+      <p className="mt-2 text-sm text-slate-500">Template berisi kolom Nama, IPRS, Keramaian (hijau/kuning/merah), Wilayah, Aktif (Aktif/Nonaktif), dan satu baris contoh. Hapus atau ganti baris contoh sebelum import.</p>
       <form className="card mt-5 grid gap-3 md:grid-cols-4" onSubmit={submit}>
         <label><span className="label">Nama RS</span><input className="input" value={form.nama} onChange={(e) => setForm({ ...form, nama: e.target.value })}/></label>
         <label><span className="label">Kode IPRS</span><input className="input" value={form.iprs} onChange={(e) => setForm({ ...form, iprs: e.target.value })}/></label>
