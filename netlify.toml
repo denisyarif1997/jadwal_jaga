@@ -18,3 +18,15 @@
   from = "/api"
   to = "/.netlify/functions/api"
   status = 200
+
+# Cache aset statis yang sudah di-hash oleh Vite (kunjungan berulang lebih cepat)
+[[headers]]
+  for = "/assets/*"
+  [headers.values]
+    Cache-Control = "public, max-age=31536000, immutable"
+
+# HTML harus selalu diverifikasi (hindari menayangkan versi lama setelah deploy)
+[[headers]]
+  for = "/"
+  [headers.values]
+    Cache-Control = "public, max-age=0, must-revalidate"

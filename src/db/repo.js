@@ -1,59 +1,90 @@
-import { callApi } from './database'
+import { cachedCallApi } from '../lib/cachedApi'
+
+// TTL (milidetik)
+const TTL_REF = 5 * 60 * 1000 // data referensi: 5 menit
+const TTL_DYNAMIC = 2 * 60 * 1000 // data berubah sering: 2 menit
 
 export const repo = {
-  users: () => callApi('users'),
+  // ---------- Baca (di-cache) ----------
+  users: () => cachedCallApi('users', {}, { ttlMs: TTL_REF }),
+  loginAccounts: () => cachedCallApi('loginAccounts', {}, { ttlMs: TTL_REF }),
+  jabatan: () => cachedCallApi('jabatan', {}, { ttlMs: TTL_REF }),
+
+  rumahSakit: () => cachedCallApi('rumahSakit', {}, { ttlMs: TTL_REF }),
+  wilayah: () => cachedCallApi('wilayah', {}, { ttlMs: TTL_REF }),
+  wilayahAll: () => cachedCallApi('wilayahAll', {}, { ttlMs: TTL_REF }),
+
+  bookmarks: () => cachedCallApi('bookmarks', {}, { ttlMs: TTL_REF }),
+  activeSupport: () => cachedCallApi('activeSupport', {}, { ttlMs: TTL_REF }),
+
+  historyWindow: (days) =>
+    cachedCallApi('historyWindow', { days }, { ttlMs: TTL_DYNAMIC }),
+  existingDate: (tanggal) =>
+    cachedCallApi('existingDate', { tanggal }, { ttlMs: TTL_DYNAMIC }),
+  history: (filters) =>
+    cachedCallApi('history', { filters: filters || {} }, { ttlMs: TTL_DYNAMIC }),
+  activityLogs: (filters = {}) =>
+    cachedCallApi('activityLogs', filters, { ttlMs: TTL_DYNAMIC }),
+
+  // ---------- Tulis (invalidasi cache terkait) ----------
   addUser: (nama, noHp, role, wilayahId, aktif) =>
-    callApi('addUser', { nama, noHp, role, wilayahId, aktif }),
+    cachedCallApi('addUser', { nama, noHp, role, wilayahId, aktif }),
   updateUser: (id, nama, noHp, role, wilayahId, aktif) =>
-    callApi('updateUser', { id, nama, noHp, role, wilayahId, aktif }),
-  deleteUser: (id) => callApi('deleteUser', { id }),
+    cachedCallApi('updateUser', { id, nama, noHp, role, wilayahId, aktif }),
+  deleteUser: (id) => cachedCallApi('deleteUser', { id }),
 
-  loginAccounts: () => callApi('loginAccounts'),
   addLoginAccount: (nama, username, password, jabatanId, aktif) =>
-    callApi('addLoginAccount', { nama, username, password, jabatanId, aktif }),
+    cachedCallApi('addLoginAccount', {
+      nama,
+      username,
+      password,
+      jabatanId,
+      aktif,
+    }),
   updateLoginAccount: (id, nama, username, password, jabatanId, aktif) =>
-    callApi('updateLoginAccount', { id, nama, username, password, jabatanId, aktif }),
-  deleteLoginAccount: (id) => callApi('deleteLoginAccount', { id }),
+    cachedCallApi('updateLoginAccount', {
+      id,
+      nama,
+      username,
+      password,
+      jabatanId,
+      aktif,
+    }),
+  deleteLoginAccount: (id) => cachedCallApi('deleteLoginAccount', { id }),
 
-  jabatan: () => callApi('jabatan'),
-  addJabatan: (nama) => callApi('addJabatan', { nama }),
-  updateJabatan: (id, nama) => callApi('updateJabatan', { id, nama }),
-  deleteJabatan: (id) => callApi('deleteJabatan', { id }),
+  addJabatan: (nama) => cachedCallApi('addJabatan', { nama }),
+  updateJabatan: (id, nama) => cachedCallApi('updateJabatan', { id, nama }),
+  deleteJabatan: (id) => cachedCallApi('deleteJabatan', { id }),
 
-  rumahSakit: () => callApi('rumahSakit'),
   addRS: (nama, iprs, grup, wilayahId, aktif) =>
-    callApi('addRS', { nama, iprs, grup, wilayahId, aktif }),
+    cachedCallApi('addRS', { nama, iprs, grup, wilayahId, aktif }),
   updateRS: (id, nama, iprs, grup, wilayahId, aktif) =>
-    callApi('updateRS', { id, nama, iprs, grup, wilayahId, aktif }),
-  deleteRS: (id) => callApi('deleteRS', { id }),
-  importRS: (rows) => callApi('importRS', { rows }),
-  activeRS: () => callApi('activeRS'),
+    cachedCallApi('updateRS', { id, nama, iprs, grup, wilayahId, aktif }),
+  deleteRS: (id) => cachedCallApi('deleteRS', { id }),
+  importRS: (rows) => cachedCallApi('importRS', { rows }),
+  activeRS: () => cachedCallApi('activeRS', {}, { ttlMs: TTL_REF }),
 
-  wilayah: () => callApi('wilayah'),
-  wilayahAll: () => callApi('wilayahAll'),
-  addWilayah: (nama, aktif) => callApi('addWilayah', { nama, aktif }),
-  updateWilayah: (id, nama, aktif) => callApi('updateWilayah', { id, nama, aktif }),
-  deleteWilayah: (id) => callApi('deleteWilayah', { id }),
+  addWilayah: (nama, aktif) => cachedCallApi('addWilayah', { nama, aktif }),
+  updateWilayah: (id, nama, aktif) =>
+    cachedCallApi('updateWilayah', { id, nama, aktif }),
+  deleteWilayah: (id) => cachedCallApi('deleteWilayah', { id }),
 
-  bookmarks: () => callApi('bookmarks'),
   addBookmark: (nama, url, deskripsi) =>
-    callApi('addBookmark', { nama, url, deskripsi }),
+    cachedCallApi('addBookmark', { nama, url, deskripsi }),
   updateBookmark: (id, nama, url, deskripsi) =>
-    callApi('updateBookmark', { id, nama, url, deskripsi }),
-  deleteBookmark: (id) => callApi('deleteBookmark', { id }),
+    cachedCallApi('updateBookmark', { id, nama, url, deskripsi }),
+  deleteBookmark: (id) => cachedCallApi('deleteBookmark', { id }),
 
-  activeSupport: () => callApi('activeSupport'),
+  saveBatch: (batchId, tanggal, hasil) =>
+    cachedCallApi('saveBatch', { batchId, tanggal, hasil }),
+  updateJagaUser: (id, userId) =>
+    cachedCallApi('updateJagaUser', { id, userId }),
+  swapJagaUsers: (firstId, secondId) =>
+    cachedCallApi('swapJagaUsers', { firstId, secondId }),
+  deleteBatch: (batchId) => cachedCallApi('deleteBatch', { batchId }),
 
-  historyWindow: (days) => callApi('historyWindow', { days }),
-  existingDate: (tanggal) => callApi('existingDate', { tanggal }),
-  saveBatch: (batchId, tanggal, hasil) => callApi('saveBatch', { batchId, tanggal, hasil }),
-  updateJagaUser: (id, userId) => callApi('updateJagaUser', { id, userId }),
-  swapJagaUsers: (firstId, secondId) => callApi('swapJagaUsers', { firstId, secondId }),
-  deleteBatch: (batchId) => callApi('deleteBatch', { batchId }),
-  history: (filters) => callApi('history', { filters }),
-  activityLogs: (filters = {}) => callApi('activityLogs', { filters }),
-
-  exportData: () => callApi('backupExport'),
-  importData: (data) => callApi('backupImport', { data }),
-  resetData: () => callApi('resetData'),
+  // ---------- On-demand / besar (tidak di-cache) ----------
+  exportData: () => cachedCallApi('backupExport', {}, { skipCache: true }),
+  importData: (data) => cachedCallApi('backupImport', { data }, { skipCache: true }),
+  resetData: () => cachedCallApi('resetData', {}, { skipCache: true }),
 }
