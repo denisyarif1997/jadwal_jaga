@@ -1,4 +1,4 @@
-import { createHmac, timingSafeEqual } from 'node:crypto'
+import { createHmac, randomBytes, scrypt, timingSafeEqual } from 'node:crypto'
 import { createClient } from '@libsql/client/http'
 
 const SESSION_COOKIE = 'pic_jaga_session'
@@ -7,6 +7,21 @@ let db
 let initialized
 
 const schema = [
+  `CREATE TABLE IF NOT EXISTS jabatan (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    nama TEXT NOT NULL COLLATE NOCASE UNIQUE,
+    created_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+  )`,
+  `CREATE TABLE IF NOT EXISTS akun_login (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    nama TEXT NOT NULL,
+    username TEXT NOT NULL COLLATE NOCASE UNIQUE,
+    password_hash TEXT NOT NULL,
+    jabatan_id INTEGER REFERENCES jabatan(id) ON DELETE SET NULL,
+    aktif INTEGER NOT NULL DEFAULT 1,
+    session_version INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+  )`,
   `CREATE TABLE IF NOT EXISTS wilayah (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     nama TEXT NOT NULL UNIQUE,
@@ -40,9 +55,26 @@ const schema = [
     bobot INTEGER NOT NULL,
     created_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
   )`,
+  `CREATE TABLE IF NOT EXISTS bookmark (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    nama TEXT NOT NULL,
+    url TEXT NOT NULL,
+    deskripsi TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+  )`,
+  `CREATE TABLE IF NOT EXISTS log_aktivitas (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    actor_nama TEXT NOT NULL,
+    actor_username TEXT NOT NULL,
+    aksi TEXT NOT NULL,
+    kategori TEXT NOT NULL,
+    detail TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+  )`,
   'CREATE INDEX IF NOT EXISTS idx_jaga_tanggal ON nama_support_jaga(tanggal)',
   'CREATE INDEX IF NOT EXISTS idx_jaga_user ON nama_support_jaga(user_id)',
   'CREATE INDEX IF NOT EXISTS idx_jaga_rs ON nama_support_jaga(rumah_sakit_id)',
+  'CREATE INDEX IF NOT EXISTS idx_log_created ON log_aktivitas(created_at DESC, id DESC)',
 ]
 
 function jsonResponse(statusCode, body, extraHeaders = {}) {
@@ -75,9 +107,9 @@ function sessionSecret() {
   return secret
 }
 
-function signedSession(username) {
+function signedSession(identity) {
   const payload = Buffer.from(JSON.stringify({
-    username,
+    ...identity,
     expiresAt: Math.floor(Date.now() / 1000) + SESSION_SECONDS,
   })).toString('base64url')
   const signature = createHmac('sha256', sessionSecret()).update(payload).digest('base64url')
@@ -90,20 +122,38 @@ function getCookie(event, name) {
   return item ? decodeURIComponent(item.slice(name.length + 1)) : ''
 }
 
-function hasSession(event) {
+function readSession(event) {
   const value = getCookie(event, SESSION_COOKIE)
   const separator = value.lastIndexOf('.')
-  if (separator < 1) return false
+  if (separator < 1) return null
   const payload = value.slice(0, separator)
   const supplied = Buffer.from(value.slice(separator + 1))
   const expected = Buffer.from(createHmac('sha256', sessionSecret()).update(payload).digest('base64url'))
-  if (supplied.length !== expected.length || !timingSafeEqual(supplied, expected)) return false
+  if (supplied.length !== expected.length || !timingSafeEqual(supplied, expected)) return null
   try {
     const data = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'))
-    return data.username === process.env.ADMIN_USERNAME && data.expiresAt > Math.floor(Date.now() / 1000)
+    if (data.expiresAt <= Math.floor(Date.now() / 1000)) return null
+    if (data.type === 'admin' && data.username === process.env.ADMIN_USERNAME) return data
+    if (data.type === 'account' && Number.isInteger(data.accountId) && Number.isInteger(data.sessionVersion)) return data
+    return null
   } catch {
-    return false
+    return null
   }
+}
+
+async function authenticatedSession(event) {
+  const session = readSession(event)
+  if (!session) return null
+  if (session.type === 'admin') {
+    return { ...session, nama: 'Admin Utama', username: session.username }
+  }
+  await initialize()
+  const accounts = await execute(
+    'SELECT nama,username,aktif,session_version FROM akun_login WHERE id=?',
+    [session.accountId],
+  )
+  if (!accounts.length || !accounts[0].aktif || accounts[0].session_version !== session.sessionVersion) return null
+  return { ...session, nama: accounts[0].nama, username: accounts[0].username }
 }
 
 function validateOrigin(event) {
@@ -206,6 +256,168 @@ async function listUsers() {
     LEFT JOIN wilayah w ON w.id=u.wilayah_id ORDER BY u.nama`)
 }
 
+function requiredText(value, label, maxLength = 100) {
+  if (typeof value !== 'string') throw badRequest(`${label} wajib diisi`)
+  const text = value.trim()
+  if (!text) throw badRequest(`${label} wajib diisi`)
+  if (text.length > maxLength) throw badRequest(`${label} maksimal ${maxLength} karakter`)
+  return text
+}
+
+function badRequest(message) {
+  return Object.assign(new Error(message), { statusCode: 400 })
+}
+
+function validatePassword(password) {
+  if (typeof password !== 'string' || password.length < 8 || password.length > 256) {
+    throw badRequest('Password harus 8-256 karakter')
+  }
+  return password
+}
+
+function validateEmail(value) {
+  if (typeof value !== 'string') throw badRequest('Email tidak valid')
+  const email = value.trim().toLowerCase()
+  if (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    throw badRequest('Email tidak valid')
+  }
+  return email
+}
+
+function derivePassword(password, salt, length) {
+  return new Promise((resolve, reject) => {
+    scrypt(password, salt, length, (error, key) => {
+      if (error) reject(error)
+      else resolve(key)
+    })
+  })
+}
+
+async function hashPassword(password) {
+  const salt = randomBytes(16)
+  const hash = await derivePassword(password, salt, 64)
+  return `scrypt$${salt.toString('base64url')}$${Buffer.from(hash).toString('base64url')}`
+}
+
+async function verifyPassword(password, encoded) {
+  const [algorithm, saltValue, hashValue] = String(encoded).split('$')
+  if (algorithm !== 'scrypt' || !saltValue || !hashValue) return false
+  const salt = Buffer.from(saltValue, 'base64url')
+  const expected = Buffer.from(hashValue, 'base64url')
+  if (salt.length !== 16 || expected.length !== 64) return false
+  const actual = Buffer.from(await derivePassword(password, salt, expected.length))
+  return timingSafeEqual(actual, expected)
+}
+
+function parseJabatanId(value) {
+  if (value === '' || value === null || value === undefined) return null
+  const id = Number(value)
+  if (!Number.isInteger(id) || id < 1) throw badRequest('Jabatan tidak valid')
+  return id
+}
+
+async function validateJabatanId(id) {
+  if (id === null) return
+  const rows = await execute('SELECT id FROM jabatan WHERE id=?', [id])
+  if (!rows.length) throw badRequest('Jabatan tidak ditemukan')
+}
+
+async function listLoginAccounts() {
+  return execute(`SELECT a.id,a.nama,a.username,a.jabatan_id,a.aktif,a.created_at,
+      j.nama AS jabatan_nama
+    FROM akun_login a
+    LEFT JOIN jabatan j ON j.id=a.jabatan_id
+    ORDER BY a.nama`)
+}
+
+async function addLoginAccount(input) {
+  const nama = requiredText(input.nama, 'Nama')
+  const username = validateEmail(input.username)
+  if (username.toLowerCase() === String(process.env.ADMIN_USERNAME || '').trim().toLowerCase()) {
+    throw badRequest('Email tersebut dipakai oleh akun admin')
+  }
+  const passwordHash = await hashPassword(validatePassword(input.password))
+  const jabatanId = parseJabatanId(input.jabatanId)
+  await validateJabatanId(jabatanId)
+  const aktif = Number(input.aktif)
+  if (![0, 1].includes(aktif)) throw badRequest('Status akun tidak valid')
+  await execute(
+    'INSERT INTO akun_login(nama,username,password_hash,jabatan_id,aktif) VALUES(?,?,?,?,?)',
+    [nama, username, passwordHash, jabatanId, aktif],
+  )
+  return { saved: true }
+}
+
+async function updateLoginAccount(input) {
+  const id = Number(input.id)
+  if (!Number.isInteger(id) || id < 1) throw badRequest('Akun tidak valid')
+  const nama = requiredText(input.nama, 'Nama')
+  const username = validateEmail(input.username)
+  if (username.toLowerCase() === String(process.env.ADMIN_USERNAME || '').trim().toLowerCase()) {
+    throw badRequest('Email tersebut dipakai oleh akun admin')
+  }
+  const jabatanId = parseJabatanId(input.jabatanId)
+  await validateJabatanId(jabatanId)
+  const aktif = Number(input.aktif)
+  if (![0, 1].includes(aktif)) throw badRequest('Status akun tidak valid')
+  const accounts = await execute('SELECT username,aktif FROM akun_login WHERE id=?', [id])
+  if (!accounts.length) throw Object.assign(new Error('Akun tidak ditemukan'), { statusCode: 404 })
+
+  const passwordHash = input.password ? await hashPassword(validatePassword(input.password)) : null
+  const revokeSessions = Boolean(passwordHash)
+    || username !== accounts[0].username
+    || aktif !== accounts[0].aktif
+  const updates = ['nama=?', 'username=?', 'jabatan_id=?', 'aktif=?']
+  const args = [nama, username, jabatanId, aktif]
+  if (passwordHash) {
+    updates.push('password_hash=?')
+    args.push(passwordHash)
+  }
+  if (revokeSessions) updates.push('session_version=session_version+1')
+  args.push(id)
+  await execute(`UPDATE akun_login SET ${updates.join(',')} WHERE id=?`, args)
+  return { saved: true }
+}
+
+async function deleteLoginAccount(idValue) {
+  const id = Number(idValue)
+  if (!Number.isInteger(id) || id < 1) throw badRequest('Akun tidak valid')
+  await execute('DELETE FROM akun_login WHERE id=?', [id])
+  return { deleted: true }
+}
+
+async function listJabatan() {
+  return execute('SELECT * FROM jabatan ORDER BY nama')
+}
+
+async function addJabatan(input) {
+  const nama = requiredText(input.nama, 'Nama jabatan')
+  await execute('INSERT INTO jabatan(nama) VALUES(?)', [nama])
+  return { saved: true }
+}
+
+async function updateJabatan(input) {
+  const id = Number(input.id)
+  if (!Number.isInteger(id) || id < 1) throw badRequest('Jabatan tidak valid')
+  const nama = requiredText(input.nama, 'Nama jabatan')
+  const existing = await execute('SELECT id FROM jabatan WHERE id=?', [id])
+  if (!existing.length) throw Object.assign(new Error('Jabatan tidak ditemukan'), { statusCode: 404 })
+  await execute('UPDATE jabatan SET nama=? WHERE id=?', [nama, id])
+  return { saved: true }
+}
+
+async function deleteJabatan(idValue) {
+  const id = Number(idValue)
+  if (!Number.isInteger(id) || id < 1) throw badRequest('Jabatan tidak valid')
+  await transaction(async (tx) => {
+    const existing = await execute('SELECT id FROM jabatan WHERE id=?', [id], tx)
+    if (!existing.length) throw Object.assign(new Error('Jabatan tidak ditemukan'), { statusCode: 404 })
+    await tx.execute({ sql: 'UPDATE akun_login SET jabatan_id=NULL WHERE jabatan_id=?', args: [id] })
+    await tx.execute({ sql: 'DELETE FROM jabatan WHERE id=?', args: [id] })
+  })
+  return { deleted: true }
+}
+
 async function listHospitals(where = '', args = []) {
   return execute(`SELECT r.*, w.nama AS wilayah_nama FROM rumah_sakit r
     LEFT JOIN wilayah w ON w.id=r.wilayah_id ${where} ORDER BY r.nama`, args)
@@ -271,22 +483,237 @@ async function saveBatch(batchId, tanggal, hasil) {
   return { saved: hasil.length }
 }
 
+async function updateJagaUser(input) {
+  const id = Number(input.id)
+  const userId = Number(input.userId)
+  if (!Number.isInteger(id) || id < 1 || !Number.isInteger(userId) || userId < 1) {
+    throw badRequest('Data jadwal atau support tidak valid')
+  }
+  const [rows, users] = await Promise.all([
+    execute('SELECT id FROM nama_support_jaga WHERE id=?', [id]),
+    execute('SELECT id FROM user WHERE id=?', [userId]),
+  ])
+  if (!rows.length) throw Object.assign(new Error('Jadwal jaga tidak ditemukan'), { statusCode: 404 })
+  if (!users.length) throw badRequest('Support tidak ditemukan')
+  await execute('UPDATE nama_support_jaga SET user_id=? WHERE id=?', [userId, id])
+  return { saved: true }
+}
+
+async function swapJagaUsers(input) {
+  const firstId = Number(input.firstId)
+  const secondId = Number(input.secondId)
+  if (!Number.isInteger(firstId) || firstId < 1 || !Number.isInteger(secondId) || secondId < 1 || firstId === secondId) {
+    throw badRequest('Pilih dua jadwal yang berbeda untuk ditukar')
+  }
+  await transaction(async (tx) => {
+    const rows = await execute(
+      'SELECT id,user_id FROM nama_support_jaga WHERE id IN (?,?)',
+      [firstId, secondId],
+      tx,
+    )
+    if (rows.length !== 2) throw Object.assign(new Error('Jadwal jaga tidak ditemukan'), { statusCode: 404 })
+    const first = rows.find((row) => row.id === firstId)
+    const second = rows.find((row) => row.id === secondId)
+    await tx.execute({ sql: 'UPDATE nama_support_jaga SET user_id=? WHERE id=?', args: [second.user_id, first.id] })
+    await tx.execute({ sql: 'UPDATE nama_support_jaga SET user_id=? WHERE id=?', args: [first.user_id, second.id] })
+  })
+  return { swapped: true }
+}
+
+async function listBookmarks() {
+  return execute('SELECT * FROM bookmark ORDER BY nama COLLATE NOCASE, id DESC')
+}
+
+function optionalText(value, label, maxLength = 500) {
+  if (value === null || value === undefined) return ''
+  if (typeof value !== 'string') throw badRequest(`${label} tidak valid`)
+  const text = value.trim()
+  if (text.length > maxLength) throw badRequest(`${label} maksimal ${maxLength} karakter`)
+  return text
+}
+
+function validateBookmarkUrl(value) {
+  const urlText = requiredText(value, 'URL', 500)
+  if (/\s/.test(urlText)) throw badRequest('URL tidak boleh mengandung spasi')
+  if (/^[a-z][a-z\d+.-]*:(?!\d+(?:[/?#]|$))/i.test(urlText) && !/^https?:\/\//i.test(urlText)) {
+    throw badRequest('URL harus menggunakan http:// atau https://')
+  }
+  const candidate = /^https?:\/\//i.test(urlText) ? urlText : `https://${urlText}`
+  try {
+    const parsed = new URL(candidate)
+    if (!parsed.hostname) throw new Error('Invalid host')
+  } catch {
+    throw badRequest('Format URL tidak valid')
+  }
+  return urlText
+}
+
+async function addBookmark(input) {
+  const nama = requiredText(input.nama, 'Nama bookmark', 150)
+  const url = validateBookmarkUrl(input.url)
+  const deskripsi = optionalText(input.deskripsi, 'Deskripsi', 500)
+  await execute(
+    'INSERT INTO bookmark(nama,url,deskripsi) VALUES(?,?,?)',
+    [nama, url, deskripsi],
+  )
+  return { saved: true }
+}
+
+async function updateBookmark(input) {
+  const id = Number(input.id)
+  if (!Number.isInteger(id) || id < 1) throw badRequest('Bookmark tidak valid')
+  const nama = requiredText(input.nama, 'Nama bookmark', 150)
+  const url = validateBookmarkUrl(input.url)
+  const deskripsi = optionalText(input.deskripsi, 'Deskripsi', 500)
+  const existing = await execute('SELECT id FROM bookmark WHERE id=?', [id])
+  if (!existing.length) throw Object.assign(new Error('Bookmark tidak ditemukan'), { statusCode: 404 })
+  await execute(
+    'UPDATE bookmark SET nama=?,url=?,deskripsi=? WHERE id=?',
+    [nama, url, deskripsi, id],
+  )
+  return { saved: true }
+}
+
+async function deleteBookmark(idValue) {
+  const id = Number(idValue)
+  if (!Number.isInteger(id) || id < 1) throw badRequest('Bookmark tidak valid')
+  await execute('DELETE FROM bookmark WHERE id=?', [id])
+  return { deleted: true }
+}
+
+function buildActivityEntry(action, input, result) {
+  switch (action) {
+    case 'addRS':
+      return { kategori: 'Rumah Sakit', aksi: 'Tambah RS', detail: `${input.nama} (${input.iprs})` }
+    case 'updateRS':
+      return { kategori: 'Rumah Sakit', aksi: 'Ubah RS', detail: `${input.nama} (${input.iprs})` }
+    case 'deleteRS':
+      return { kategori: 'Rumah Sakit', aksi: 'Hapus RS', detail: `ID #${input.id}` }
+    case 'importRS':
+      return {
+        kategori: 'Rumah Sakit',
+        aksi: 'Import CSV RS',
+        detail: `${result?.added ?? 0} ditambahkan, ${result?.updated ?? 0} diperbarui`,
+      }
+    case 'addWilayah':
+      return { kategori: 'Wilayah', aksi: 'Tambah wilayah', detail: input.nama }
+    case 'updateWilayah':
+      return { kategori: 'Wilayah', aksi: 'Ubah wilayah', detail: input.nama }
+    case 'deleteWilayah':
+      return { kategori: 'Wilayah', aksi: 'Hapus wilayah', detail: `ID #${input.id}` }
+    case 'addUser':
+      return { kategori: 'User Support', aksi: 'Tambah support', detail: input.nama }
+    case 'updateUser':
+      return { kategori: 'User Support', aksi: 'Ubah support', detail: input.nama }
+    case 'deleteUser':
+      return { kategori: 'User Support', aksi: 'Hapus support', detail: `ID #${input.id}` }
+    case 'addLoginAccount':
+      return { kategori: 'Manajemen User', aksi: 'Tambah akun login', detail: `${input.nama} (${input.username})` }
+    case 'updateLoginAccount':
+      return { kategori: 'Manajemen User', aksi: 'Ubah akun login', detail: `${input.nama} (${input.username})` }
+    case 'deleteLoginAccount':
+      return { kategori: 'Manajemen User', aksi: 'Hapus akun login', detail: `ID #${input.id}` }
+    case 'addJabatan':
+      return { kategori: 'Jabatan', aksi: 'Tambah jabatan', detail: input.nama }
+    case 'updateJabatan':
+      return { kategori: 'Jabatan', aksi: 'Ubah jabatan', detail: input.nama }
+    case 'deleteJabatan':
+      return { kategori: 'Jabatan', aksi: 'Hapus jabatan', detail: `ID #${input.id}` }
+    case 'addBookmark':
+      return { kategori: 'Bookmark', aksi: 'Tambah bookmark', detail: `${input.nama} (${input.url})` }
+    case 'updateBookmark':
+      return { kategori: 'Bookmark', aksi: 'Ubah bookmark', detail: `${input.nama} (${input.url})` }
+    case 'deleteBookmark':
+      return { kategori: 'Bookmark', aksi: 'Hapus bookmark', detail: `ID #${input.id}` }
+    case 'saveBatch':
+      return { kategori: 'Jadwal', aksi: 'Simpan jadwal', detail: `Tanggal ${input.tanggal} (${result?.saved ?? 0} RS)` }
+    case 'updateJagaUser':
+      return { kategori: 'Jadwal', aksi: 'Ubah PIC jaga', detail: `Jadwal #${input.id} → support #${input.userId}` }
+    case 'swapJagaUsers':
+      return { kategori: 'Jadwal', aksi: 'Tukar PIC jaga', detail: `Jadwal #${input.firstId} ↔ #${input.secondId}` }
+    case 'deleteBatch':
+      return { kategori: 'Jadwal', aksi: 'Hapus batch jadwal', detail: `Batch ${input.batchId}` }
+    case 'backupImport':
+      return { kategori: 'Sistem', aksi: 'Pulihkan backup', detail: `Versi ${input.data?.version ?? '-'}` }
+    case 'resetData':
+      return { kategori: 'Sistem', aksi: 'Reset data', detail: 'Data dikembalikan ke seed awal' }
+    default:
+      return null
+  }
+}
+
+async function logActivity(session, { kategori, aksi, detail = '' }) {
+  if (!session) return
+  try {
+    await execute(
+      'INSERT INTO log_aktivitas(actor_nama,actor_username,aksi,kategori,detail) VALUES(?,?,?,?,?)',
+      [session.nama || 'Admin', session.username || '-', aksi, kategori, String(detail || '').slice(0, 500)],
+    )
+  } catch (error) {
+    console.error('Activity log insert failed:', error)
+  }
+}
+
+async function listActivityLogs(filters = {}) {
+  const where = []
+  const args = []
+  if (filters.kategori) {
+    where.push('kategori=?')
+    args.push(String(filters.kategori))
+  }
+  if (filters.search) {
+    const q = `%${String(filters.search).trim()}%`
+    where.push('(actor_nama LIKE ? OR actor_username LIKE ? OR aksi LIKE ? OR detail LIKE ?)')
+    args.push(q, q, q, q)
+  }
+  const limit = Math.max(1, Math.min(500, Number(filters.limit) || 200))
+  args.push(limit)
+  return execute(
+    `SELECT * FROM log_aktivitas ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY id DESC LIMIT ?`,
+    args,
+  )
+}
+
 async function backupExport() {
   const tables = {}
-  for (const table of ['wilayah', 'user', 'rumah_sakit', 'nama_support_jaga']) {
+  for (const table of ['jabatan', 'akun_login', 'wilayah', 'user', 'rumah_sakit', 'nama_support_jaga', 'bookmark', 'log_aktivitas']) {
     tables[table] = await execute(`SELECT * FROM ${table} ORDER BY id`)
   }
-  return { version: 1, tables }
+  return { version: 2, tables }
 }
 
 async function backupImport(data) {
-  const required = ['wilayah', 'user', 'rumah_sakit', 'nama_support_jaga']
-  if (data?.version !== 1 || !required.every((table) => Array.isArray(data.tables?.[table]))) {
-    throw new Error('File backup PIC Jaga tidak valid')
+  const coreTables = ['wilayah', 'user', 'rumah_sakit', 'nama_support_jaga']
+  const hasCoreTables = coreTables.every((table) => Array.isArray(data?.tables?.[table]))
+  const isVersion1 = data?.version === 1
+  const isVersion2 = data?.version === 2
+  const hasAccountTables = Array.isArray(data?.tables?.jabatan) && Array.isArray(data?.tables?.akun_login)
+  if ((!isVersion1 && !isVersion2) || !hasCoreTables || (isVersion2 && !hasAccountTables)) {
+    throw new Error('File backup deni-workspace tidak valid')
   }
   await transaction(async (tx) => {
     for (const table of ['nama_support_jaga', 'rumah_sakit', 'user', 'wilayah']) {
       await tx.execute({ sql: `DELETE FROM ${table}` })
+    }
+    if (isVersion2) {
+      await tx.execute({ sql: 'DELETE FROM akun_login' })
+      await tx.execute({ sql: 'DELETE FROM jabatan' })
+    }
+    if (isVersion2) {
+      for (const row of data.tables.jabatan) {
+        await tx.execute({
+          sql: 'INSERT INTO jabatan(id,nama,created_at) VALUES(?,?,?)',
+          args: [row.id, row.nama, row.created_at],
+        })
+      }
+      for (const row of data.tables.akun_login) {
+        await tx.execute({
+          sql: `INSERT INTO akun_login
+            (id,nama,username,password_hash,jabatan_id,aktif,session_version,created_at)
+            VALUES(?,?,?,?,?,?,?,?)`,
+          args: [row.id, row.nama, row.username, row.password_hash, row.jabatan_id, row.aktif, row.session_version, row.created_at],
+        })
+      }
     }
     for (const row of data.tables.wilayah) {
       await tx.execute({
@@ -311,6 +738,24 @@ async function backupImport(data) {
         sql: 'INSERT INTO nama_support_jaga(id,batch_id,tanggal,rumah_sakit_id,user_id,bobot,created_at) VALUES(?,?,?,?,?,?,?)',
         args: [row.id, row.batch_id, row.tanggal, row.rumah_sakit_id, row.user_id, row.bobot, row.created_at],
       })
+    }
+    if (Array.isArray(data.tables.bookmark)) {
+      await tx.execute({ sql: 'DELETE FROM bookmark' })
+      for (const row of data.tables.bookmark) {
+        await tx.execute({
+          sql: 'INSERT INTO bookmark(id,nama,url,deskripsi,created_at) VALUES(?,?,?,?,?)',
+          args: [row.id, row.nama, row.url, row.deskripsi ?? '', row.created_at],
+        })
+      }
+    }
+    if (Array.isArray(data.tables.log_aktivitas)) {
+      await tx.execute({ sql: 'DELETE FROM log_aktivitas' })
+      for (const row of data.tables.log_aktivitas) {
+        await tx.execute({
+          sql: 'INSERT INTO log_aktivitas(id,actor_nama,actor_username,aksi,kategori,detail,created_at) VALUES(?,?,?,?,?,?,?)',
+          args: [row.id, row.actor_nama, row.actor_username, row.aksi, row.kategori, row.detail ?? '', row.created_at],
+        })
+      }
     }
   })
   return { imported: true }
@@ -348,6 +793,14 @@ async function resetData() {
 async function dispatch(action, input) {
   switch (action) {
     case 'users': return listUsers()
+    case 'loginAccounts': return listLoginAccounts()
+    case 'addLoginAccount': return addLoginAccount(input)
+    case 'updateLoginAccount': return updateLoginAccount(input)
+    case 'deleteLoginAccount': return deleteLoginAccount(input.id)
+    case 'jabatan': return listJabatan()
+    case 'addJabatan': return addJabatan(input)
+    case 'updateJabatan': return updateJabatan(input)
+    case 'deleteJabatan': return deleteJabatan(input.id)
     case 'addUser':
       await execute('INSERT INTO user(nama,no_hp,wilayah_id,role,aktif) VALUES(?,?,?,?,?)',
         [input.nama, input.noHp, input.wilayahId || null, input.role, input.aktif])
@@ -384,6 +837,10 @@ async function dispatch(action, input) {
     case 'deleteWilayah':
       await execute('DELETE FROM wilayah WHERE id=?', [input.id])
       return { deleted: true }
+    case 'bookmarks': return listBookmarks()
+    case 'addBookmark': return addBookmark(input)
+    case 'updateBookmark': return updateBookmark(input)
+    case 'deleteBookmark': return deleteBookmark(input.id)
     case 'activeSupport':
       return execute(`SELECT u.*, w.nama AS wilayah_nama FROM user u
         LEFT JOIN wilayah w ON w.id=u.wilayah_id
@@ -395,6 +852,8 @@ async function dispatch(action, input) {
     case 'existingDate':
       return execute('SELECT * FROM nama_support_jaga WHERE tanggal=? LIMIT 1', [input.tanggal])
     case 'saveBatch': return saveBatch(input.batchId, input.tanggal, input.hasil)
+    case 'updateJagaUser': return updateJagaUser(input)
+    case 'swapJagaUsers': return swapJagaUsers(input)
     case 'deleteBatch':
       await execute('DELETE FROM nama_support_jaga WHERE batch_id=?', [input.batchId])
       return { deleted: true }
@@ -406,7 +865,7 @@ async function dispatch(action, input) {
       if (filters.rsId) { where.push('j.rumah_sakit_id=?'); args.push(Number(filters.rsId)) }
       if (filters.userId) { where.push('j.user_id=?'); args.push(Number(filters.userId)) }
       return execute(`SELECT j.*,u.nama AS support_nama,r.nama AS rs_nama,r.iprs,
-        r.tingkat_keramaian_grup,w.nama AS wilayah_nama
+        r.tingkat_keramaian_grup,r.wilayah_id,w.nama AS wilayah_nama
         FROM nama_support_jaga j
         JOIN user u ON u.id=j.user_id
         JOIN rumah_sakit r ON r.id=j.rumah_sakit_id
@@ -414,6 +873,7 @@ async function dispatch(action, input) {
         ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
         ORDER BY j.tanggal DESC,j.id DESC`, args)
     }
+    case 'activityLogs': return listActivityLogs(input.filters)
     case 'backupExport': return backupExport()
     case 'backupImport': return backupImport(input.data)
     case 'resetData': return resetData()
@@ -435,7 +895,7 @@ export async function handler(event) {
 
   if (method === 'GET' && action === 'session') {
     try {
-      return jsonResponse(200, { authenticated: hasSession(event) })
+      return jsonResponse(200, { authenticated: Boolean(await authenticatedSession(event)) })
     } catch (error) {
       return jsonResponse(500, { error: error.message })
     }
@@ -450,18 +910,54 @@ export async function handler(event) {
         throw new Error('ADMIN_USERNAME dan ADMIN_PASSWORD harus diatur di Netlify')
       }
       sessionSecret()
-      const usernameMatches = constantTimeEqual(body.username, expectedUsername)
-      const passwordMatches = constantTimeEqual(body.password, expectedPassword)
-      if (!usernameMatches || !passwordMatches) {
-        return jsonResponse(401, { error: 'Username atau password salah' })
+      const username = typeof body.username === 'string' ? body.username.trim() : ''
+      const password = typeof body.password === 'string' ? body.password : ''
+      const usernameMatches = constantTimeEqual(username, expectedUsername)
+      const passwordMatches = constantTimeEqual(password, expectedPassword)
+      const isAdmin = usernameMatches && passwordMatches
+      if (usernameMatches && !isAdmin) {
+        return jsonResponse(401, { error: 'Email atau password salah' })
       }
       try {
         await initialize()
       } catch (error) {
         console.error('Turso initialization failed:', error)
+        if (error.message.includes('TURSO_DATABASE_URL') || error.message.includes('TURSO_AUTH_TOKEN')) {
+          return jsonResponse(503, { error: error.message })
+        }
         return jsonResponse(503, { error: 'Database Turso belum dapat diakses. Periksa URL dan auth token di Netlify.' })
       }
-      const token = signedSession(expectedUsername)
+      if (isAdmin) {
+        const token = signedSession({ type: 'admin', username: expectedUsername })
+        await logActivity(
+          { nama: 'Admin Utama', username: expectedUsername },
+          { kategori: 'Autentikasi', aksi: 'Login', detail: 'Masuk ke aplikasi' },
+        )
+        return jsonResponse(200, { authenticated: true }, {
+          'Set-Cookie': cookie(token, SESSION_SECONDS),
+        })
+      }
+
+      if (password.length < 8 || password.length > 256) {
+        return jsonResponse(401, { error: 'Email atau password salah' })
+      }
+      const accounts = await execute(
+        'SELECT id,nama,username,password_hash,session_version FROM akun_login WHERE username=? COLLATE NOCASE AND aktif=1',
+        [username],
+      )
+      if (!accounts.length || !await verifyPassword(password, accounts[0].password_hash)) {
+        return jsonResponse(401, { error: 'Email atau password salah' })
+      }
+      const account = accounts[0]
+      const token = signedSession({
+        type: 'account',
+        accountId: account.id,
+        sessionVersion: account.session_version,
+      })
+      await logActivity(
+        { nama: account.nama, username: account.username },
+        { kategori: 'Autentikasi', aksi: 'Login', detail: 'Masuk ke aplikasi' },
+      )
       return jsonResponse(200, { authenticated: true }, {
         'Set-Cookie': cookie(token, SESSION_SECONDS),
       })
@@ -471,25 +967,42 @@ export async function handler(event) {
   }
 
   if (method === 'POST' && action === 'logout') {
+    const session = readSession(event)
+    if (session) {
+      try {
+        const resolved = await authenticatedSession(event)
+        if (resolved) {
+          await logActivity(resolved, { kategori: 'Autentikasi', aksi: 'Logout', detail: 'Keluar dari aplikasi' })
+        }
+      } catch { /* abaikan kegagalan log saat logout */ }
+    }
     return jsonResponse(200, { authenticated: false }, { 'Set-Cookie': cookie('', 0) })
   }
 
   if (method !== 'POST') return jsonResponse(405, { error: 'Metode tidak diizinkan' })
 
   try {
-    if (!hasSession(event)) return jsonResponse(401, { error: 'Sesi login berakhir. Silakan login kembali.' })
+    const session = await authenticatedSession(event)
+    if (!session) return jsonResponse(401, { error: 'Sesi login berakhir. Silakan login kembali.' })
     await initialize()
     const input = JSON.parse(event.body || '{}')
     const result = await dispatch(action, input)
+    const activity = buildActivityEntry(action, input, result)
+    if (activity) await logActivity(session, activity)
     return jsonResponse(200, { result })
   } catch (error) {
     const statusCode = error.statusCode || 500
     console.error('Turso API request failed:', error)
-    const message = error.message.includes('UNIQUE constraint failed: rumah_sakit.iprs')
-      ? 'IPRS sudah digunakan'
-      : error.message.includes('UNIQUE constraint failed: wilayah.nama')
-        ? 'Nama wilayah sudah digunakan'
-        : statusCode === 500 ? 'Operasi database gagal' : error.message
+    let message = statusCode === 500 ? 'Operasi database gagal' : error.message
+    if (error.message.includes('UNIQUE constraint failed: rumah_sakit.iprs')) {
+      message = 'IPRS sudah digunakan'
+    } else if (error.message.includes('UNIQUE constraint failed: wilayah.nama')) {
+      message = 'Nama wilayah sudah digunakan'
+    } else if (error.message.includes('UNIQUE constraint failed: akun_login.username')) {
+      message = 'Email sudah digunakan'
+    } else if (error.message.includes('UNIQUE constraint failed: jabatan.nama')) {
+      message = 'Nama jabatan sudah digunakan'
+    }
     return jsonResponse(statusCode, { error: message })
   }
 }

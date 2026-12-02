@@ -1,5 +1,6 @@
 import { createContext, useContext, useEffect, useState } from 'react'
 import { getSession, login as loginRequest, logout as logoutRequest } from '../db/database'
+import NetworkLoading from '../components/NetworkLoading'
 
 const DbContext = createContext(null)
 
@@ -48,6 +49,7 @@ export function DbProvider({ children }) {
 
   return (
     <DbContext.Provider value={{ refresh, revision, login, logout }}>
+      <NetworkLoading />
       {authenticated ? children : <LoginForm onLogin={login} />}
     </DbContext.Provider>
   )
@@ -86,12 +88,12 @@ function LoginForm({ onLogin }) {
   return (
     <main className="grid min-h-screen place-items-center bg-slate-50 p-4">
       <form className="card w-full max-w-sm" onSubmit={submit}>
-        <div className="brand-mark">PJ</div>
-        <h1 className="mt-4 text-xl font-bold">Login PIC Jaga</h1>
+        <img src="/favicon.svg" alt="" className="brand-logo" />
+        <h1 className="mt-4 text-xl font-bold">Login deni-workspace</h1>
         <p className="mt-1 text-sm text-body">Masuk untuk mengakses database Turso.</p>
         <label className="mt-5 block">
-          <span className="label">Username</span>
-          <input className="input" autoComplete="username" required value={username} onChange={(event) => setUsername(event.target.value)} />
+          <span className="label">Email</span>
+          <input className="input" autoComplete="username" inputMode="email" placeholder="nama@email.com" required value={username} onChange={(event) => setUsername(event.target.value)} />
         </label>
         <label className="mt-3 block">
           <span className="label">Password</span>

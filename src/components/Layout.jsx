@@ -1,19 +1,148 @@
-import { NavLink, Outlet } from 'react-router-dom'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { useDb } from '../context/DbContext'
+import './layout.css'
 
-const links = [
-  ['/', '01', 'Kocok Jaga'],
-  ['/rumah-sakit', '02', 'Rumah Sakit'],
-  ['/wilayah', '03', 'Wilayah'],
-  ['/user', '04', 'User Support'],
-  ['/riwayat', '05', 'Riwayat'],
-  ['/statistik', '06', 'Statistik'],
-  ['/backup', '07', 'Backup'],
+/* Ikon SVG inline (gantikan emoji). Titik kecil digambar sebagai path "h.01". */
+const ICONS = {
+  home: ['M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z'],
+  dice: ['M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z', 'M8 8h.01', 'M16 8h.01', 'M8 16h.01', 'M16 16h.01', 'M12 12h.01'],
+  hospital: ['M4 21V5a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v16', 'M2 21h20', 'M12 8v6', 'M9 11h6'],
+  map: ['M9 4 3 6v14l6-2 6 2 6-2V4l-6 2z', 'M9 4v14', 'M15 6v14'],
+  users: ['M16 20v-1a4 4 0 0 0-4-4H7a4 4 0 0 0-4 4v1', 'M9.5 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7z', 'M21 20v-1a4 4 0 0 0-3-3.9', 'M16 4.1a3.5 3.5 0 0 1 0 6.8'],
+  shield: ['M12 3 4 6v6c0 4.5 3.4 8 8 9 4.6-1 8-4.5 8-9V6z', 'M9 12l2 2 4-4'],
+  bookmark: ['M6 4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v18l-6-4-6 4z'],
+  history: ['M3 12a9 9 0 1 0 3-6.7L3 8', 'M3 3v5h5', 'M12 7v5l3 2'],
+  chart: ['M4 20V10', 'M10 20V4', 'M16 20v-7', 'M22 20H2'],
+  activity: ['M3 12h4l3-9 4 18 3-9h4'],
+  database: ['M12 8c4.4 0 8-1.3 8-3s-3.6-3-8-3-8 1.3-8 3 3.6 3 8 3z', 'M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5', 'M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3'],
+  search: ['M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16z', 'm21 21-4.3-4.3'],
+  logout: ['M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4', 'M16 17l5-5-5-5', 'M21 12H9'],
+  panel: ['M3 5h18v14H3z', 'M9 5v14'],
+  more: ['M5 12h.01', 'M12 12h.01', 'M19 12h.01'],
+}
+
+function Icon({ name }) {
+  return (
+    <svg className="dw-icon" viewBox="0 0 24 24" aria-hidden="true">
+      {ICONS[name].map((d) => <path key={d} d={d} />)}
+    </svg>
+  )
+}
+
+/* Satu sumber data untuk sidebar, tab mobile, judul halaman, dan pencarian cepat. */
+const PAGES = [
+  { to: '/', label: 'Dashboard', short: 'Beranda', icon: 'home', group: 'Menu utama', tab: true },
+  { to: '/kocok', label: 'Kocok jaga', short: 'Kocok', icon: 'dice', group: 'Menu utama', tab: true },
+  { to: '/rumah-sakit', label: 'Rumah sakit', icon: 'hospital', group: 'Data master' },
+  { to: '/wilayah', label: 'Wilayah', icon: 'map', group: 'Data master' },
+  { to: '/user', label: 'User support', icon: 'users', group: 'Data master' },
+  { to: '/manajemen-user', label: 'Manajemen user', icon: 'shield', group: 'Data master' },
+  { to: '/bookmark', label: 'Bookmark', icon: 'bookmark', group: 'Data master' },
+  { to: '/riwayat', label: 'Riwayat jaga', short: 'Riwayat', icon: 'history', group: 'Laporan', tab: true },
+  { to: '/statistik', label: 'Statistik', icon: 'chart', group: 'Laporan', tab: true },
+  { to: '/aktivitas', label: 'Log aktivitas', short: 'Aktivitas', icon: 'activity', group: 'Sistem' },
+  { to: '/backup', label: 'Backup data', short: 'Backup', icon: 'database', group: 'Sistem' },
 ]
+const GROUPS = [...new Set(PAGES.map((p) => p.group))]
+
+const clockFmt = {
+  time: new Intl.DateTimeFormat('id-ID', { hour: '2-digit', minute: '2-digit', hour12: false, timeZone: 'Asia/Jakarta' }),
+  date: new Intl.DateTimeFormat('id-ID', { weekday: 'long', day: 'numeric', month: 'short', timeZone: 'Asia/Jakarta' }),
+}
+
+function DutyClock() {
+  const [now, setNow] = useState(() => new Date())
+  useEffect(() => {
+    const id = setInterval(() => setNow(new Date()), 15000)
+    return () => clearInterval(id)
+  }, [])
+  return (
+    <div className="dw-clock" title="Waktu server jaga (WIB)">
+      <i aria-hidden="true" />
+      <span>{clockFmt.time.format(now).replace(':', '.')} WIB</span>
+      <em>{clockFmt.date.format(now)}</em>
+    </div>
+  )
+}
+
+function QuickJump({ items, onClose, onPick }) {
+  const [query, setQuery] = useState('')
+  const [cursor, setCursor] = useState(0)
+  const inputRef = useRef(null)
+
+  const results = useMemo(() => {
+    const q = query.trim().toLowerCase()
+    return q ? items.filter((i) => i.label.toLowerCase().includes(q) || i.group.toLowerCase().includes(q)) : items
+  }, [items, query])
+
+  useEffect(() => inputRef.current?.focus(), [])
+  useEffect(() => setCursor(0), [query])
+
+  const onKeyDown = (e) => {
+    if (e.key === 'Escape') onClose()
+    else if (e.key === 'ArrowDown') { e.preventDefault(); setCursor((c) => Math.min(c + 1, results.length - 1)) }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); setCursor((c) => Math.max(c - 1, 0)) }
+    else if (e.key === 'Enter' && results[cursor]) onPick(results[cursor])
+  }
+
+  return (
+    <div className="dw-scrim" onMouseDown={onClose}>
+      <div className="dw-palette" role="dialog" aria-modal="true" aria-label="Pindah halaman" onMouseDown={(e) => e.stopPropagation()} onKeyDown={onKeyDown}>
+        <div className="dw-palette-input">
+          <Icon name="search" />
+          <input ref={inputRef} value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Ketik nama halaman" aria-label="Cari halaman" />
+        </div>
+        <div className="dw-results">
+          {results.length === 0 && <p className="dw-empty">Tidak ada halaman bernama “{query}”.</p>}
+          {results.map((item, i) => (
+            <button key={item.to} className={`dw-result ${i === cursor ? 'is-on' : ''}`} onMouseEnter={() => setCursor(i)} onClick={() => onPick(item)}>
+              <Icon name={item.icon} />
+              {item.label}
+              <small>{item.group}</small>
+            </button>
+          ))}
+        </div>
+      </div>
+    </div>
+  )
+}
 
 export default function Layout() {
   const { logout } = useDb()
+  const location = useLocation()
+  const navigate = useNavigate()
+
+  const [collapsed, setCollapsed] = useState(() => {
+    try { return localStorage.getItem('dw-sidebar') === '1' } catch { return false }
+  })
+  const [jumpOpen, setJumpOpen] = useState(false)
+  const [sheetOpen, setSheetOpen] = useState(false)
+
+  const toggleSidebar = () => {
+    setCollapsed((c) => {
+      try { localStorage.setItem('dw-sidebar', c ? '0' : '1') } catch { /* abaikan */ }
+      return !c
+    })
+  }
+
+  // Ctrl/Cmd + K membuka pencarian cepat
+  useEffect(() => {
+    const onKey = (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault()
+        setJumpOpen((o) => !o)
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
+
+  // Tutup panel mobile setiap pindah halaman
+  useEffect(() => setSheetOpen(false), [location.pathname])
+
   const signOut = async () => {
+    if (!window.confirm('Keluar dari Deni-Workspace?')) return
     try {
       await logout()
     } catch (error) {
@@ -21,48 +150,112 @@ export default function Layout() {
     }
   }
 
+  const root = location.pathname === '/' ? '/' : `/${location.pathname.split('/')[1]}`
+  const current = PAGES.find((p) => p.to === root) || PAGES[0]
+  const tabs = PAGES.filter((p) => p.tab)
+  const onMoreTab = !tabs.some((t) => t.to === root)
+
+  const linkClass = ({ isActive }) => `dw-link ${isActive ? 'is-active' : ''}`
+
   return (
-    <div className="app-shell min-h-screen md:flex">
-      <aside className="sidebar hidden w-[238px] shrink-0 md:flex md:flex-col">
-        <div className="brand">
-          <div className="brand-mark">PJ</div>
-          <div>
-            <h1>PIC Jaga</h1>
-            <p>Support Rumah Sakit</p>
+    <div className={`dw-app ${collapsed ? 'is-collapsed' : ''}`}>
+      <aside className="dw-side" aria-label="Navigasi utama">
+        <div className="dw-brand">
+          <div className="dw-logo">DW</div>
+          <div className="dw-brand-text">
+            <div className="dw-brand-name">Deni-Workspace</div>
+            <div className="dw-brand-sub">Jadwal jaga support</div>
           </div>
         </div>
-        <nav className="sidebar-nav">
-          {links.map(([to, icon, label]) => (
-            <NavLink key={to} to={to} end={to === '/'} className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}>
-              <span className="nav-number">{icon}</span>
-              <span>{label}</span>
-            </NavLink>
+
+        <nav className="dw-nav">
+          {GROUPS.map((group) => (
+            <div className="dw-group" key={group}>
+              <span className="dw-group-title">{group}</span>
+              {PAGES.filter((p) => p.group === group).map((p) => (
+                <NavLink key={p.to} to={p.to} end={p.to === '/'} title={p.label} className={linkClass}>
+                  <Icon name={p.icon} />
+                  <span>{p.label}</span>
+                </NavLink>
+              ))}
+            </div>
           ))}
         </nav>
-        <div className="sidebar-status">
-          <span className="status-dot" />
-          <div><small>Database</small><strong>Turso aktif</strong></div>
-          <button className="btn-link ml-auto" onClick={signOut}>Keluar</button>
+
+        <div className="dw-db">
+          <i aria-hidden="true" />
+          <span>Database Turso</span>
         </div>
       </aside>
-      <main className="main-area min-w-0 flex-1 pb-24 md:pb-0">
-        <div className="mobile-brand md:hidden">
-          <div className="brand-mark">PJ</div>
-          <strong>PIC Jaga Support</strong>
-          <button className="btn-link ml-auto" onClick={signOut}>Keluar</button>
-        </div>
-        <div className="content-wrap mx-auto max-w-6xl p-4 md:p-8 lg:px-10">
-          <Outlet />
-        </div>
-      </main>
-      <nav className="mobile-nav fixed inset-x-0 bottom-0 z-40 grid grid-cols-7 md:hidden">
-        {links.map(([to, icon, label]) => (
-          <NavLink key={to} to={to} end={to === '/'} className={({ isActive }) => `mobile-nav-item ${isActive ? 'active' : ''}`}>
-            <span>{icon}</span>
-            <small>{label.replace('Rumah Sakit', 'RS').replace('User Support', 'User').replace('Statistik', 'Stats')}</small>
+
+      <div className="dw-main">
+        <header className="dw-top">
+          <button className="dw-btn dw-collapse" type="button" onClick={toggleSidebar} aria-label={collapsed ? 'Lebarkan sidebar' : 'Ciutkan sidebar'} title={collapsed ? 'Lebarkan sidebar' : 'Ciutkan sidebar'}>
+            <Icon name="panel" />
+          </button>
+          <div className="dw-where">
+            <strong>{current.label}</strong>
+            <small>{current.group}</small>
+          </div>
+
+          <div className="dw-spacer" />
+
+          <button className="dw-find" type="button" onClick={() => setJumpOpen(true)} aria-label="Pindah halaman">
+            <Icon name="search" />
+            <span>Pindah ke halaman…</span>
+            <kbd>Ctrl K</kbd>
+          </button>
+          <DutyClock />
+          <button className="dw-btn" type="button" onClick={signOut} aria-label="Keluar" title="Keluar">
+            <Icon name="logout" />
+          </button>
+        </header>
+
+        <main className="dw-content">
+          <div className="dw-page" key={location.pathname}>
+            <Outlet />
+          </div>
+        </main>
+      </div>
+
+      <nav className="dw-tabs" aria-label="Navigasi bawah">
+        {tabs.map((p) => (
+          <NavLink key={p.to} to={p.to} end={p.to === '/'} className={({ isActive }) => `dw-tab ${isActive ? 'is-active' : ''}`}>
+            <Icon name={p.icon} />
+            {p.short || p.label}
           </NavLink>
         ))}
+        <button type="button" className={`dw-tab ${onMoreTab || sheetOpen ? 'is-active' : ''}`} onClick={() => setSheetOpen(true)}>
+          <Icon name="more" />
+          Lainnya
+        </button>
       </nav>
+
+      {sheetOpen && (
+        <div className="dw-sheet" onClick={() => setSheetOpen(false)}>
+          <div className="dw-sheet-body" role="dialog" aria-label="Menu lainnya" onClick={(e) => e.stopPropagation()}>
+            <div className="dw-grab" />
+            {PAGES.filter((p) => !p.tab).map((p) => (
+              <NavLink key={p.to} to={p.to} className={linkClass}>
+                <Icon name={p.icon} />
+                <span>{p.label}</span>
+              </NavLink>
+            ))}
+            <button type="button" className="dw-link" style={{ width: '100%', background: 'none', border: 0, font: 'inherit', cursor: 'pointer' }} onClick={signOut}>
+              <Icon name="logout" />
+              <span>Keluar</span>
+            </button>
+          </div>
+        </div>
+      )}
+
+      {jumpOpen && (
+        <QuickJump
+          items={PAGES}
+          onClose={() => setJumpOpen(false)}
+          onPick={(p) => { setJumpOpen(false); navigate(p.to) }}
+        />
+      )}
     </div>
   )
 }

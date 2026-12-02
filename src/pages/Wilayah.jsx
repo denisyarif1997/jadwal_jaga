@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react'
 import { repo } from '../db/repo'
 import { useDb } from '../context/DbContext'
 import ConfirmDialog from '../components/ConfirmDialog'
+import Pagination from '../components/Pagination'
+import { usePagination } from '../hooks/usePagination'
 
 export default function Wilayah() {
   const { refresh } = useDb()
@@ -10,6 +12,7 @@ export default function Wilayah() {
   const [error, setError] = useState('')
   const [toast, setToast] = useState('')
   const [deleteId, setDeleteId] = useState(null)
+  const pagination = usePagination(rows)
   const notify = (message) => { setToast(message); setTimeout(() => setToast(''), 2600) }
   const load = async () => {
     try {
@@ -52,7 +55,7 @@ export default function Wilayah() {
         <div className="flex items-end gap-2"><button className="btn-primary flex-1" type="submit">{form.id ? 'Simpan' : 'Tambah'}</button>{form.id && <button type="button" className="btn-secondary" onClick={() => setForm({ id:null,nama:'',aktif:1 })}>Batal</button>}</div>
         {error && <p className="text-sm text-red-600 md:col-span-4">{error}</p>}
       </form>
-      <div className="mt-5 overflow-x-auto rounded-2xl border border-slate-200 bg-white"><table className="table"><thead><tr><th>Nama</th><th>Status</th><th></th></tr></thead><tbody>{rows.map((row) => <tr key={row.id}><td className="font-medium">{row.nama}</td><td><span className={`badge-neutral rounded-full px-2 py-1 text-xs ${row.aktif ? 'bg-green-100 text-green-800' : 'bg-red-100 text-red-800'}`}>{row.aktif ? 'Aktif' : 'Nonaktif'}</span></td><td className="text-right"><button className="btn-link" onClick={() => setForm({ ...row })}>Edit</button><button className="btn-link text-red-600" onClick={() => setDeleteId(row.id)}>Hapus</button></td></tr>)}</tbody></table>{!rows.length && <div className="empty-state">Belum ada wilayah.</div>}</div>
+      <div className="mt-5 overflow-x-auto rounded-2xl border border-slate-200 bg-white"><table className="table"><thead><tr><th>No</th><th>Nama</th><th>Status</th><th></th></tr></thead><tbody>{pagination.rows.map((row, index) => <tr key={row.id}><td className="row-number">{pagination.startIndex + index + 1}</td><td className="font-medium">{row.nama}</td><td><span className={`badge-neutral rounded-full px-2 py-1 text-xs ${row.aktif ? 'bg-green-100 text-green-800' : 'bg-red-100 text-red-800'}`}>{row.aktif ? 'Aktif' : 'Nonaktif'}</span></td><td className="text-right"><button className="btn-link" onClick={() => setForm({ ...row })}>Edit</button><button className="btn-link text-red-600" onClick={() => setDeleteId(row.id)}>Hapus</button></td></tr>)}</tbody></table><Pagination pagination={pagination} />{!rows.length && <div className="empty-state">Belum ada wilayah.</div>}</div>
       {toast && <div className="toast">{toast}</div>}
       <ConfirmDialog open={!!deleteId} title="Hapus wilayah?" message="Rumah sakit yang terhubung dengan wilayah ini akan dikosongkan wilayahnya." destructive confirmText="Hapus" onConfirm={deleteWilayah} onCancel={() => setDeleteId(null)}/>
     </div>

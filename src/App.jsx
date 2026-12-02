@@ -1,12 +1,16 @@
 import { HashRouter, Route, Routes } from 'react-router-dom'
 import { DbProvider } from './context/DbContext'
 import Layout from './components/Layout'
+import Dashboard from './pages/Dashboard'
 import Kocok from './pages/Kocok'
 import RumahSakit from './pages/RumahSakit'
 import Wilayah from './pages/Wilayah'
 import UserSupport from './pages/UserSupport'
+import ManajemenUser from './pages/ManajemenUser'
+import Bookmark from './pages/Bookmark'
 import Riwayat from './pages/Riwayat'
 import Statistik from './pages/Statistik'
+import Aktivitas from './pages/Aktivitas'
 import Backup from './pages/Backup'
 
 export default function App() {
@@ -15,12 +19,16 @@ export default function App() {
       <HashRouter>
         <Routes>
           <Route element={<Layout />}>
-            <Route path="/" element={<Kocok />} />
+            <Route path="/" element={<Dashboard />} />
+            <Route path="/kocok" element={<Kocok />} />
             <Route path="/rumah-sakit" element={<RumahSakit />} />
             <Route path="/wilayah" element={<Wilayah />} />
             <Route path="/user" element={<UserSupport />} />
+            <Route path="/manajemen-user" element={<ManajemenUser />} />
+            <Route path="/bookmark" element={<Bookmark />} />
             <Route path="/riwayat" element={<Riwayat />} />
             <Route path="/statistik" element={<Statistik />} />
+            <Route path="/aktivitas" element={<Aktivitas />} />
             <Route path="/backup" element={<Backup />} />
           </Route>
         </Routes>

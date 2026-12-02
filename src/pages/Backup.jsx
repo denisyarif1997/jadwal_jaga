@@ -21,7 +21,7 @@ export default function Backup() {
       const date = new Date().toISOString().slice(0, 10).replaceAll('-', '')
       const link = document.createElement('a')
       link.href = url
-      link.download = `pic-jaga-${date}.json`
+      link.download = `deni-workspace-${date}.json`
       link.click()
       URL.revokeObjectURL(url)
       notify('Backup Turso berhasil diunduh')
@@ -109,7 +109,7 @@ export default function Backup() {
         <section className="card">
           <div className="text-3xl">⚠️</div>
           <h2 className="mt-3 font-bold text-red-700">Reset Data Turso</h2>
-          <p className="mt-1 text-sm text-body">Hapus seluruh data dan kembalikan data contoh.</p>
+          <p className="mt-1 text-sm text-body">Reset data operasional dan kembalikan data contoh. Akun login dan master jabatan tetap dipertahankan.</p>
           <button className="btn-danger mt-4 w-full" onClick={() => setConfirmReset(true)}>Reset ke Seed</button>
         </section>
       </div>
@@ -126,7 +126,7 @@ export default function Backup() {
       <ConfirmDialog
         open={confirmReset}
         title="Reset seluruh data?"
-        message="Semua user, rumah sakit, wilayah, dan riwayat Turso akan diganti dengan data contoh."
+        message="User Support, rumah sakit, wilayah, dan riwayat Turso akan diganti dengan data contoh. Akun login dan master jabatan tetap dipertahankan."
         destructive
         requireText="RESET"
         confirmText="Reset"

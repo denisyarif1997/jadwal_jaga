@@ -1,4 +1,4 @@
-# PIC Jaga
+# deni-workspace
 
 Aplikasi penjadwalan PIC jaga menggunakan React, Netlify Functions, dan Turso/libSQL.
 Browser tidak menyimpan salinan database utama; seluruh data aplikasi dibaca dan ditulis ke Turso melalui API Netlify.
@@ -11,13 +11,13 @@ Tambahkan environment variables berikut di **Site configuration → Environment 
 | --- | --- |
 | `TURSO_DATABASE_URL` | `libsql://jjagadii-denisyarif1997.aws-ap-northeast-1.turso.io` |
 | `TURSO_AUTH_TOKEN` | Auth token dari database Turso |
-| `ADMIN_USERNAME` | Username login admin |
+| `ADMIN_USERNAME` | Email login admin |
 | `ADMIN_PASSWORD` | Password admin yang kuat |
 | `SESSION_SECRET` | Secret acak minimal 32 karakter untuk menandatangani sesi |
 
 Jangan masukkan auth token atau password ke source code, file frontend, atau chat. Setelah environment variables disimpan, deploy ulang situs. Tabel Turso dibuat otomatis saat API pertama kali dipakai; database kosong akan diisi data contoh seperti versi aplikasi sebelumnya.
 
-Login admin yang dipakai aplikasi ini memakai satu akun dari `ADMIN_USERNAME` dan `ADMIN_PASSWORD`. Cookie sesi bersifat HttpOnly, Secure, dan SameSite.
+Login admin awal tetap memakai `ADMIN_USERNAME` dan `ADMIN_PASSWORD`. Setelah masuk, buka menu **Manajemen User** untuk membuat akun login tambahan serta mengelola master jabatan. Semua akun aktif memiliki akses penuh ke aplikasi. Password akun disimpan sebagai hash scrypt, bukan teks biasa. Menu **User Support** tetap mengelola daftar support yang dipakai untuk penjadwalan dan terpisah dari akun login. Cookie sesi bersifat HttpOnly, Secure, dan SameSite.
 
 ## Memindahkan data dari versi lama
 
@@ -32,7 +32,7 @@ Sesudah migrasi, semua perangkat yang login akan memakai database Turso bersama.
 
 ## Pengembangan lokal
 
-Salin `.env.example` menjadi `.env`, lalu isi URL, auth token Turso, username/password admin, dan session secret. File `.env` diabaikan Git dan jangan dibagikan.
+Salin `.env.example` menjadi `.env`, lalu isi URL, auth token Turso, email/password admin, dan session secret. File `.env` diabaikan Git dan jangan dibagikan.
 
 ```sh
 npm run dev

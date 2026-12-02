@@ -41,6 +41,16 @@ describe('Turso API authentication and data access', () => {
     }))
     expect(invalidLogin.statusCode).toBe(401)
 
+    process.env.TURSO_AUTH_TOKEN = ''
+    const missingTokenLogin = await handler(makeEvent('POST', {
+      action: 'login',
+      username: 'admin-test',
+      password: 'password-test',
+    }))
+    expect(missingTokenLogin.statusCode).toBe(503)
+    expect(JSON.parse(missingTokenLogin.body).error).toContain('TURSO_AUTH_TOKEN')
+    process.env.TURSO_AUTH_TOKEN = 'local-test-token'
+
     const loginResponse = await handler(makeEvent('POST', {
       action: 'login',
       username: 'admin-test',
@@ -63,6 +73,64 @@ describe('Turso API authentication and data access', () => {
     }, sessionCookie))
     expect(addResponse.statusCode).toBe(200)
 
+    const jabatanResponse = await handler(makeEvent('POST', {
+      action: 'addJabatan',
+      nama: 'Koordinator',
+    }, sessionCookie))
+    expect(jabatanResponse.statusCode).toBe(200)
+    const jabatanRows = await handler(makeEvent('POST', { action: 'jabatan' }, sessionCookie))
+    expect(JSON.parse(jabatanRows.body).result).toHaveLength(1)
+
+    const invalidEmailResponse = await handler(makeEvent('POST', {
+      action: 'addLoginAccount',
+      nama: 'Email Tidak Valid',
+      username: 'support-baru',
+      password: 'password-baru-123',
+      jabatanId: 1,
+      aktif: 1,
+    }, sessionCookie))
+    expect(invalidEmailResponse.statusCode).toBe(400)
+    expect(JSON.parse(invalidEmailResponse.body).error).toBe('Email tidak valid')
+
+    const createAccountResponse = await handler(makeEvent('POST', {
+      action: 'addLoginAccount',
+      nama: 'Support Baru',
+      username: 'support-baru@example.com',
+      password: 'password-baru-123',
+      jabatanId: 1,
+      aktif: 1,
+    }, sessionCookie))
+    expect(createAccountResponse.statusCode).toBe(200)
+    const accountListResponse = await handler(makeEvent('POST', { action: 'loginAccounts' }, sessionCookie))
+    const accountRows = JSON.parse(accountListResponse.body).result
+    expect(accountRows[0]).toMatchObject({ nama: 'Support Baru', username: 'support-baru@example.com', jabatan_nama: 'Koordinator' })
+    expect(accountRows[0]).not.toHaveProperty('password_hash')
+
+    const accountLoginResponse = await handler(makeEvent('POST', {
+      action: 'login',
+      username: 'SUPPORT-BARU@EXAMPLE.COM',
+      password: 'password-baru-123',
+    }))
+    expect(accountLoginResponse.statusCode).toBe(200)
+    const accountCookie = accountLoginResponse.headers['Set-Cookie'].split(';')[0]
+    const accountSession = await handler(makeEvent('GET', 'session', accountCookie))
+    expect(JSON.parse(accountSession.body).authenticated).toBe(true)
+    const accountUsersResponse = await handler(makeEvent('POST', { action: 'users' }, accountCookie))
+    expect(accountUsersResponse.statusCode).toBe(200)
+
+    const disableAccountResponse = await handler(makeEvent('POST', {
+      action: 'updateLoginAccount',
+      id: accountRows[0].id,
+      nama: 'Support Baru',
+      username: 'support-baru@example.com',
+      password: '',
+      jabatanId: 1,
+      aktif: 0,
+    }, sessionCookie))
+    expect(disableAccountResponse.statusCode).toBe(200)
+    const disabledSession = await handler(makeEvent('GET', 'session', accountCookie))
+    expect(JSON.parse(disabledSession.body).authenticated).toBe(false)
+
     const importResponse = await handler(makeEvent('POST', {
       action: 'importRS',
       rows: [{
@@ -76,15 +144,142 @@ describe('Turso API authentication and data access', () => {
     expect(importResponse.statusCode).toBe(200)
     expect(JSON.parse(importResponse.body).result).toEqual({ added: 1, updated: 0 })
 
+    const addBookmarkResponse = await handler(makeEvent('POST', {
+      action: 'addBookmark',
+      nama: 'SIMRS Pusat',
+      url: 'https://simrs.example.com',
+      deskripsi: 'Portal monitoring SIMRS',
+    }, sessionCookie))
+    expect(addBookmarkResponse.statusCode).toBe(200)
+
+    const invalidBookmarkResponse = await handler(makeEvent('POST', {
+      action: 'addBookmark',
+      nama: 'Bad Link',
+      url: 'javascript:alert(1)',
+      deskripsi: '',
+    }, sessionCookie))
+    expect(invalidBookmarkResponse.statusCode).toBe(400)
+
+    const bookmarksResponse = await handler(makeEvent('POST', { action: 'bookmarks' }, sessionCookie))
+    const bookmarkRows = JSON.parse(bookmarksResponse.body).result
+    expect(bookmarkRows).toHaveLength(1)
+    expect(bookmarkRows[0]).toMatchObject({
+      nama: 'SIMRS Pusat',
+      url: 'https://simrs.example.com',
+      deskripsi: 'Portal monitoring SIMRS',
+    })
+
+    const updateBookmarkResponse = await handler(makeEvent('POST', {
+      action: 'updateBookmark',
+      id: bookmarkRows[0].id,
+      nama: 'SIMRS Update',
+      url: '192.168.1.10:8080',
+      deskripsi: 'IP lokal SIMRS',
+    }, sessionCookie))
+    expect(updateBookmarkResponse.statusCode).toBe(200)
+
     const backupResponse = await handler(makeEvent('POST', { action: 'backupExport' }, sessionCookie))
-    expect(JSON.parse(backupResponse.body).result.tables.user).toHaveLength(7)
+    const backup = JSON.parse(backupResponse.body).result
+    expect(backup.tables.user).toHaveLength(7)
+    expect(backup.tables.akun_login).toHaveLength(1)
+    expect(backup.tables.jabatan).toHaveLength(1)
+    expect(backup.tables.bookmark).toHaveLength(1)
+
+    const deleteBookmarkResponse = await handler(makeEvent('POST', {
+      action: 'deleteBookmark',
+      id: bookmarkRows[0].id,
+    }, sessionCookie))
+    expect(deleteBookmarkResponse.statusCode).toBe(200)
+    const afterDeleteBookmarks = await handler(makeEvent('POST', { action: 'bookmarks' }, sessionCookie))
+    expect(JSON.parse(afterDeleteBookmarks.body).result).toHaveLength(0)
+
     const restoreResponse = await handler(makeEvent('POST', {
       action: 'backupImport',
-      data: JSON.parse(backupResponse.body).result,
+      data: backup,
     }, sessionCookie))
     expect(restoreResponse.statusCode).toBe(200)
+    const restoredBookmarks = await handler(makeEvent('POST', { action: 'bookmarks' }, sessionCookie))
+    expect(JSON.parse(restoredBookmarks.body).result).toHaveLength(1)
+    const restoredAccounts = await handler(makeEvent('POST', { action: 'loginAccounts' }, sessionCookie))
+    expect(JSON.parse(restoredAccounts.body).result).toHaveLength(1)
+    const legacyRestore = await handler(makeEvent('POST', {
+      action: 'backupImport',
+      data: {
+        version: 1,
+        tables: {
+          wilayah: backup.tables.wilayah,
+          user: backup.tables.user,
+          rumah_sakit: backup.tables.rumah_sakit,
+          nama_support_jaga: backup.tables.nama_support_jaga,
+        },
+      },
+    }, sessionCookie))
+    expect(legacyRestore.statusCode).toBe(200)
+    const preservedAccounts = await handler(makeEvent('POST', { action: 'loginAccounts' }, sessionCookie))
+    expect(JSON.parse(preservedAccounts.body).result).toHaveLength(1)
 
     const sessionResponse = await handler(makeEvent('GET', 'session', sessionCookie))
     expect(JSON.parse(sessionResponse.body).authenticated).toBe(true)
+
+    const saveBatchResponse = await handler(makeEvent('POST', {
+      action: 'saveBatch',
+      batchId: 'batch-pic-test',
+      tanggal: '2026-12-02',
+      hasil: [
+        { rumah_sakit_id: 1, user_id: 1, bobot: 1 },
+        { rumah_sakit_id: 2, user_id: 2, bobot: 2 },
+      ],
+    }, sessionCookie))
+    expect(saveBatchResponse.statusCode).toBe(200)
+
+    const historyResponse = await handler(makeEvent('POST', {
+      action: 'history',
+      filters: { tanggal: '2026-12-02' },
+    }, sessionCookie))
+    const historyRows = JSON.parse(historyResponse.body).result
+    expect(historyRows).toHaveLength(2)
+    expect(historyRows[0]).toHaveProperty('wilayah_id')
+
+    const rowOne = historyRows.find((row) => row.rumah_sakit_id === 1)
+    const rowTwo = historyRows.find((row) => row.rumah_sakit_id === 2)
+
+    const updateJagaResponse = await handler(makeEvent('POST', {
+      action: 'updateJagaUser',
+      id: rowOne.id,
+      userId: 3,
+    }, sessionCookie))
+    expect(updateJagaResponse.statusCode).toBe(200)
+
+    const swapJagaResponse = await handler(makeEvent('POST', {
+      action: 'swapJagaUsers',
+      firstId: rowOne.id,
+      secondId: rowTwo.id,
+    }, sessionCookie))
+    expect(swapJagaResponse.statusCode).toBe(200)
+
+    const afterSwapResponse = await handler(makeEvent('POST', {
+      action: 'history',
+      filters: { tanggal: '2026-12-02' },
+    }, sessionCookie))
+    const afterSwapRows = JSON.parse(afterSwapResponse.body).result
+    expect(afterSwapRows.find((row) => row.id === rowOne.id).user_id).toBe(2)
+    expect(afterSwapRows.find((row) => row.id === rowTwo.id).user_id).toBe(3)
+
+    const logsResponse = await handler(makeEvent('POST', {
+      action: 'activityLogs',
+      filters: {},
+    }, sessionCookie))
+    expect(logsResponse.statusCode).toBe(200)
+    const logRows = JSON.parse(logsResponse.body).result
+    expect(logRows.some((row) => row.kategori === 'Autentikasi' && row.aksi === 'Login')).toBe(true)
+    expect(logRows.some((row) => row.kategori === 'Jadwal' && row.aksi === 'Tukar PIC jaga')).toBe(true)
+
+    const filteredLogsResponse = await handler(makeEvent('POST', {
+      action: 'activityLogs',
+      filters: { kategori: 'Bookmark' },
+    }, sessionCookie))
+    const filteredLogs = JSON.parse(filteredLogsResponse.body).result
+    expect(filteredLogs.length).toBeGreaterThan(0)
+    expect(filteredLogs.every((row) => row.kategori === 'Bookmark')).toBe(true)
   })
 })

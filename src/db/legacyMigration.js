@@ -38,7 +38,7 @@ function normalizeLegacyDatabase(bytes) {
       const tables = db.exec("SELECT name FROM sqlite_master WHERE type='table'")[0]?.values.flat() ?? []
       const required = ['user', 'rumah_sakit', 'wilayah', 'nama_support_jaga']
       if (!required.every((table) => tables.includes(table))) {
-        throw new Error('File bukan database PIC Jaga yang valid')
+        throw new Error('File bukan database deni-workspace yang valid')
       }
       const now = new Date().toISOString()
       const fallback = (row, key, value) => row[key] === undefined ? value : row[key]

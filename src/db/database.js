@@ -1,36 +1,59 @@
+let pendingRequests = 0
+const loadingListeners = new Set()
+
+function notifyLoading() {
+  loadingListeners.forEach((listener) => listener(pendingRequests))
+}
+
+export function subscribeLoading(listener) {
+  loadingListeners.add(listener)
+  return () => loadingListeners.delete(listener)
+}
+
+export function getPendingRequests() {
+  return pendingRequests
+}
+
 async function request(action, payload, method = 'POST') {
   const url = method === 'GET'
     ? `/api?action=${encodeURIComponent(action)}`
     : '/api'
-  const response = await fetch(url, {
-    method,
-    credentials: 'same-origin',
-    headers: method === 'POST' ? { 'Content-Type': 'application/json' } : undefined,
-    body: method === 'POST' ? JSON.stringify({ action, ...payload }) : undefined,
-  })
-  let result
+  pendingRequests += 1
+  notifyLoading()
   try {
-    result = await response.json()
-  } catch {
-    throw new Error('Respons server tidak valid. Pastikan Netlify Function /api tersedia.')
-  }
-  if (!result || typeof result !== 'object') {
-    throw new Error('Respons server tidak valid. Pastikan Netlify Function /api tersedia.')
-  }
-
-  if (!response.ok) {
-    if (response.status === 401 && !['login', 'session'].includes(action)) {
-      window.dispatchEvent(new Event('auth-expired'))
+    const response = await fetch(url, {
+      method,
+      credentials: 'same-origin',
+      headers: method === 'POST' ? { 'Content-Type': 'application/json' } : undefined,
+      body: method === 'POST' ? JSON.stringify({ action, ...payload }) : undefined,
+    })
+    let result
+    try {
+      result = await response.json()
+    } catch {
+      throw new Error('Respons server tidak valid. Pastikan Netlify Function /api tersedia.')
     }
-    throw new Error(result.error || `Permintaan gagal (${response.status})`)
+    if (!result || typeof result !== 'object') {
+      throw new Error('Respons server tidak valid. Pastikan Netlify Function /api tersedia.')
+    }
+
+    if (!response.ok) {
+      if (response.status === 401 && !['login', 'session'].includes(action)) {
+        window.dispatchEvent(new Event('auth-expired'))
+      }
+      throw new Error(result.error || `Permintaan gagal (${response.status})`)
+    }
+    if (['session', 'login', 'logout'].includes(action) && typeof result.authenticated !== 'boolean') {
+      throw new Error('Respons autentikasi server tidak valid.')
+    }
+    if (!['session', 'login', 'logout'].includes(action) && !Object.hasOwn(result, 'result')) {
+      throw new Error('Respons database server tidak valid.')
+    }
+    return Object.hasOwn(result, 'result') ? result.result : result
+  } finally {
+    pendingRequests = Math.max(0, pendingRequests - 1)
+    notifyLoading()
   }
-  if (['session', 'login', 'logout'].includes(action) && typeof result.authenticated !== 'boolean') {
-    throw new Error('Respons autentikasi server tidak valid.')
-  }
-  if (!['session', 'login', 'logout'].includes(action) && !Object.hasOwn(result, 'result')) {
-    throw new Error('Respons database server tidak valid.')
-  }
-  return Object.hasOwn(result, 'result') ? result.result : result
 }
 
 export const getSession = () => request('session', {}, 'GET')

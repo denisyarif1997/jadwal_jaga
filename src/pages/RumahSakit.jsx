@@ -3,13 +3,16 @@ import { repo } from '../db/repo'
 import { useDb } from '../context/DbContext'
 import BadgeKeramaian from '../components/BadgeKeramaian'
 import ConfirmDialog from '../components/ConfirmDialog'
-import { toCsv } from '../lib/format'
+import Pagination from '../components/Pagination'
+import { usePagination } from '../hooks/usePagination'
+import { toCsv, toIprsHref } from '../lib/format'
 
 export default function RumahSakit() {
   const { refresh } = useDb()
   const [rows, setRows] = useState([])
   const [search, setSearch] = useState('')
   const [filter, setFilter] = useState('')
+  const [wilayahFilter, setWilayahFilter] = useState('')
   const [form, setForm] = useState({ id: null, nama: '', iprs: '', tingkat_keramaian_grup: 'hijau', wilayah_id: '', aktif: 1 })
   const [error, setError] = useState('')
   const [toast, setToast] = useState('')
@@ -18,6 +21,8 @@ export default function RumahSakit() {
   const inputRef = useRef(null)
   const [pendingImport, setPendingImport] = useState([])
   const [confirmImport, setConfirmImport] = useState(false)
+  const [importBusy, setImportBusy] = useState(false)
+  const [importStatus, setImportStatus] = useState(null)
   const notify = (message) => { setToast(message); setTimeout(() => setToast(''), 2600) }
   const load = async () => {
     try {
@@ -138,6 +143,7 @@ export default function RumahSakit() {
   const chooseImportFile = async (event) => {
     const file = event.target.files?.[0]
     if (!file) return
+    setImportStatus(null)
     try {
       const matrix = parseCsv(await file.text())
       if (matrix.length < 2) throw new Error('File CSV tidak memiliki data')
@@ -158,9 +164,9 @@ export default function RumahSakit() {
         const iprs = (cells[iprsIndex] || '').trim()
         if (!nama || !iprs) throw new Error(`Baris ${i + 1}: Nama dan IPRS wajib diisi`)
 
-        const rawGrup = (grupIndex >= 0 ? cells[grupIndex] : 'hijau').trim().toLowerCase()
+        const rawGrup = (cells[grupIndex] || 'hijau').trim().toLowerCase()
         const grup = rawGrup === 'kuning' ? 'kuning' : rawGrup === 'merah' ? 'merah' : 'hijau'
-        const rawAktif = (aktifIndex >= 0 ? cells[aktifIndex] : '1').trim().toLowerCase()
+        const rawAktif = (cells[aktifIndex] || '1').trim().toLowerCase()
         const aktif = ['0', 'false', 'nonaktif', 'tidak', 'off'].includes(rawAktif) ? 0 : 1
         imported.push({
           nama,
@@ -173,6 +179,7 @@ export default function RumahSakit() {
       setPendingImport(imported)
       setConfirmImport(true)
     } catch (error) {
+      setImportStatus({ type: 'error', message: error.message || 'File CSV tidak dapat dibaca' })
       notify(error.message || 'File CSV tidak dapat dibaca')
     } finally {
       event.target.value = ''
@@ -180,20 +187,35 @@ export default function RumahSakit() {
   }
 
   const executeImport = async () => {
+    setImportBusy(true)
+    setImportStatus({ type: 'pending', message: `Mengimpor ${pendingImport.length} rumah sakit...` })
     try {
       const result = await repo.importRS(pendingImport)
       setConfirmImport(false)
       setPendingImport([])
-      load()
+      await load()
       refresh()
-      notify(`${result.added} ditambahkan, ${result.updated} diperbarui`)
+      const message = `${result.added} ditambahkan, ${result.updated} diperbarui`
+      setImportStatus({ type: 'success', message })
+      notify(message)
     } catch (error) {
       setConfirmImport(false)
       setPendingImport([])
-      notify(error.message)
+      const message = error.message || 'Import rumah sakit gagal'
+      setImportStatus({ type: 'error', message })
+      notify(message)
+    } finally {
+      setImportBusy(false)
     }
   }
-  const visible = rows.filter((row) => (!filter || row.tingkat_keramaian_grup === filter) && (!search || `${row.nama} ${row.iprs}`.toLowerCase().includes(search.toLowerCase())))
+  const visible = rows.filter((row) => {
+    const matchesColor = !filter || row.tingkat_keramaian_grup === filter
+    const matchesWilayah = !wilayahFilter
+      || (wilayahFilter === 'none' ? !row.wilayah_id : String(row.wilayah_id ?? '') === wilayahFilter)
+    const matchesSearch = !search || `${row.nama} ${row.iprs}`.toLowerCase().includes(search.toLowerCase())
+    return matchesColor && matchesWilayah && matchesSearch
+  })
+  const pagination = usePagination(visible, `${search}|${filter}|${wilayahFilter}`)
 
   return (
     <div>
@@ -215,17 +237,39 @@ export default function RumahSakit() {
         <div className="md:col-span-4 flex items-end gap-2"><button className="btn-primary flex-1" type="submit">{form.id ? 'Simpan' : 'Tambah'}</button>{form.id && <button type="button" className="btn-secondary" onClick={() => setForm({ id: null, nama: '', iprs: '', tingkat_keramaian_grup: 'hijau', wilayah_id: '', aktif: 1 })}>Batal</button>}</div>
         {error && <p className="text-sm text-red-600 md:col-span-4">{error}</p>}
       </form>
-      <div className="mt-5 grid gap-2 sm:grid-cols-2 md:flex">
+      <div className="mt-5 grid gap-2 sm:grid-cols-3 md:flex">
         <input className="input w-full sm:max-w-none md:max-w-xs" placeholder="Cari nama atau IPRS..." value={search} onChange={(e) => setSearch(e.target.value)}/>
-        <select className="input w-full sm:max-w-none md:max-w-xs" value={filter} onChange={(e) => setFilter(e.target.value)}><option value="">Semua warna</option><option value="hijau">Hijau</option><option value="kuning">Kuning</option><option value="merah">Merah</option></select>
+        <select aria-label="Filter warna keramaian" className="input w-full sm:max-w-none md:max-w-xs" value={filter} onChange={(e) => setFilter(e.target.value)}><option value="">Semua warna</option><option value="hijau">Hijau</option><option value="kuning">Kuning</option><option value="merah">Merah</option></select>
+        <select aria-label="Filter wilayah" className="input w-full sm:max-w-none md:max-w-xs" value={wilayahFilter} onChange={(e) => setWilayahFilter(e.target.value)}>
+          <option value="">Semua wilayah</option>
+          <option value="none">Tanpa wilayah</option>
+          {wilayah.map((w) => <option key={w.id} value={String(w.id)}>{w.nama}</option>)}
+        </select>
       </div>
+      {importStatus && <p className={`mt-3 text-sm ${importStatus.type === 'error' ? 'text-red-700' : importStatus.type === 'success' ? 'text-green-700' : 'text-body'}`} role={importStatus.type === 'error' ? 'alert' : 'status'}>{importStatus.message}</p>}
       <div className="rs-table-wrap mt-3 overflow-x-auto rounded-2xl border border-slate-200 bg-white">
         <table className="table rs-table">
-          <thead><tr><th>Nama</th><th>IPRS</th><th>Keramaian</th><th>Wilayah</th><th>Aktif</th><th>Aksi</th></tr></thead>
-          <tbody>{visible.map((row) => (
+          <thead><tr><th>No</th><th>Nama</th><th>IPRS</th><th>Keramaian</th><th>Wilayah</th><th>Aktif</th><th>Aksi</th></tr></thead>
+          <tbody>{pagination.rows.map((row, index) => {
+            const iprsHref = toIprsHref(row.iprs)
+            return (
             <tr key={row.id}>
+              <td className="row-number" data-label="No">{pagination.startIndex + index + 1}</td>
               <td className="font-medium" data-label="Nama">{row.nama}</td>
-              <td data-label="IPRS">{row.iprs}</td>
+              <td data-label="IPRS">
+                {iprsHref ? (
+                  <a
+                    href={iprsHref}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="font-medium text-primary-600 underline decoration-primary-500/40 underline-offset-2 hover:text-primary-700 hover:decoration-primary-700"
+                  >
+                    {row.iprs}
+                  </a>
+                ) : (
+                  row.iprs
+                )}
+              </td>
               <td data-label="Keramaian">
                 <select aria-label={`Keramaian ${row.nama}`} className="rounded-lg border border-slate-200 px-2 py-1" value={row.tingkat_keramaian_grup} onChange={(event) => updateHospital(row, { tingkat_keramaian_grup: event.target.value }, 'Warna keramaian diperbarui')}><option value="hijau">Hijau</option><option value="kuning">Kuning</option><option value="merah">Merah</option></select> <BadgeKeramaian value={row.tingkat_keramaian_grup}/>
               </td>
@@ -236,8 +280,9 @@ export default function RumahSakit() {
               <td data-label="Aktif"><label className="toggle"><input aria-label={`Status aktif ${row.nama}`} type="checkbox" checked={!!row.aktif} onChange={(event) => updateHospital(row, { aktif: event.target.checked ? 1 : 0 })}/><span/></label></td>
               <td className="rs-actions text-right" data-label="Aksi"><button className="btn-link" onClick={() => setForm({ ...row })}>Edit</button><button className="btn-link text-red-600" onClick={() => setDeleteId(row.id)}>Hapus</button></td>
             </tr>
-          ))}</tbody>
+          )})}</tbody>
         </table>
+        <Pagination pagination={pagination} />
         {!visible.length && <div className="empty-state">Tidak ada rumah sakit ditemukan.</div>}
       </div>
       {toast && <div className="toast">{toast}</div>}
@@ -246,9 +291,10 @@ export default function RumahSakit() {
         open={confirmImport}
         title="Import data rumah sakit?"
         message={`${pendingImport.length} baris akan diproses. Rumah sakit dengan Kode IPRS yang sama akan diperbarui; wilayah baru akan ditambahkan otomatis.`}
-        confirmText="Import"
+        confirmText={importBusy ? 'Mengimpor...' : 'Import'}
+        busy={importBusy}
         onConfirm={executeImport}
-        onCancel={() => { setConfirmImport(false); setPendingImport([]) }}
+        onCancel={() => { setConfirmImport(false); setPendingImport([]); setImportStatus(null) }}
       />
     </div>
   )

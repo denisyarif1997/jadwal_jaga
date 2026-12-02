@@ -19,8 +19,23 @@ export function formatTanggalHari(value) {
   }).format(date)
 }
 
+export function formatWaktu(value) {
+  if (!value) return '-'
+  const normalized = value.includes('T') ? value : value.replace(' ', 'T')
+  const date = new Date(normalized)
+  if (Number.isNaN(date.getTime())) return value
+  return new Intl.DateTimeFormat('id-ID', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  }).format(date)
+}
+
 export function teksWhatsApp(tanggal, items, rsMap, userMap) {
-  const lines = [`*PIC Jaga Support — ${formatTanggalHari(tanggal)}*`]
+  const lines = [`*deni-workspace — ${formatTanggalHari(tanggal)}*`]
   const sortedItems = [...items].sort((a, b) =>
     (userMap.get(a.user_id)?.nama ?? '').localeCompare(
       userMap.get(b.user_id)?.nama ?? '',
@@ -42,4 +57,59 @@ export function teksWhatsApp(tanggal, items, rsMap, userMap) {
 export function toCsv(rows) {
   const escape = (value) => `"${String(value ?? '').replaceAll('"', '""')}"`
   return rows.map((row) => row.map(escape).join(',')).join('\n')
+}
+
+function isIpv4(host) {
+  const parts = host.split('.')
+  if (parts.length !== 4) return false
+  return parts.every((part) => /^\d{1,3}$/.test(part) && Number(part) <= 255)
+}
+
+function isValidHost(hostname) {
+  if (!hostname) return false
+  if (hostname === 'localhost' || isIpv4(hostname)) return true
+  if (hostname.startsWith('[') && hostname.endsWith(']')) return true
+  if (!hostname.includes('.') || hostname.startsWith('.') || hostname.endsWith('.')) return false
+  const labels = hostname.split('.')
+  const lastLabel = labels[labels.length - 1]
+  return labels.every((label) => /^[a-z\d-]+$/i.test(label)) && !/^\d+$/.test(lastLabel)
+}
+
+function toExternalHref(value, defaultSchemeForHost) {
+  const trimmed = String(value ?? '').trim()
+  if (!trimmed || /\s/.test(trimmed)) return null
+
+  if (/^https?:\/\//i.test(trimmed)) {
+    try {
+      const url = new URL(trimmed)
+      return (url.protocol === 'http:' || url.protocol === 'https:') && url.hostname ? trimmed : null
+    } catch {
+      return null
+    }
+  }
+
+  if (/^[a-z][a-z\d+.-]*:(?!\d+(?:[/?#]|$))/i.test(trimmed)) {
+    return null
+  }
+
+  try {
+    const url = new URL(`http://${trimmed}`)
+    if (!isValidHost(url.hostname)) return null
+    const scheme = defaultSchemeForHost(url.hostname)
+    return `${scheme}://${trimmed}`
+  } catch {
+    return null
+  }
+}
+
+/** Convert an IPRS IP/host/URL value into a safe http(s) href for opening in a new tab. */
+export function toIprsHref(value) {
+  return toExternalHref(value, () => 'http')
+}
+
+/** Convert a bookmark URL or host into a safe http(s) href for opening in a new tab. */
+export function toBookmarkHref(value) {
+  return toExternalHref(value, (hostname) => (
+    hostname === 'localhost' || isIpv4(hostname) || hostname.startsWith('[') ? 'http' : 'https'
+  ))
 }
