@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { useDb } from '../context/DbContext'
-import './layout.css'
+import './Layout.css'
 
 /* Ikon SVG inline (gantikan emoji). Titik kecil digambar sebagai path "h.01". */
 const ICONS = {
