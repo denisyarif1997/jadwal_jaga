@@ -14,6 +14,7 @@ import Statistik from './pages/Statistik'
 import Aktivitas from './pages/Aktivitas'
 import Backup from './pages/Backup'
 import Shift from './pages/Shift'
+import LaporanBulanan from './pages/LaporanBulanan'
 
 export default function App() {
   return (
@@ -32,6 +33,7 @@ export default function App() {
             <Route path="/bookmark" element={<Bookmark />} />
             <Route path="/riwayat" element={<Riwayat />} />
             <Route path="/statistik" element={<Statistik />} />
+            <Route path="/laporan-bulanan" element={<LaporanBulanan />} />
             <Route path="/aktivitas" element={<Aktivitas />} />
             <Route path="/backup" element={<Backup />} />
           </Route>

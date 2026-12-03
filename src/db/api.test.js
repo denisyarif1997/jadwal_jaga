@@ -122,6 +122,36 @@ describe('Turso API authentication and data access', () => {
     expect(accountRows[0]).toMatchObject({ nama: 'Support Baru', username: 'support-baru@example.com', jabatan_nama: 'Koordinator' })
     expect(accountRows[0]).not.toHaveProperty('password_hash')
 
+    const mapAccountResponse = await handler(makeEvent('POST', {
+      action: 'updateUser',
+      id: dispatcher.id,
+      nama: dispatcher.nama,
+      noHp: dispatcher.no_hp,
+      wilayahId: dispatcher.wilayah_id,
+      loginAccountId: accountRows[0].id,
+      aktif: dispatcher.aktif,
+    }, sessionCookie))
+    expect(mapAccountResponse.statusCode).toBe(200)
+    const mappedUsersResponse = await handler(makeEvent('POST', { action: 'users' }, sessionCookie))
+    const mappedUsers = JSON.parse(mappedUsersResponse.body).result
+    expect(mappedUsers.find((user) => user.id === dispatcher.id)).toMatchObject({
+      login_account_id: accountRows[0].id,
+      login_account_nama: 'Support Baru',
+      login_account_username: 'support-baru@example.com',
+    })
+
+    const duplicateMappingResponse = await handler(makeEvent('POST', {
+      action: 'updateUser',
+      id: resolver.id,
+      nama: resolver.nama,
+      noHp: resolver.no_hp,
+      wilayahId: resolver.wilayah_id,
+      loginAccountId: accountRows[0].id,
+      aktif: resolver.aktif,
+    }, sessionCookie))
+    expect(duplicateMappingResponse.statusCode).toBe(400)
+    expect(JSON.parse(duplicateMappingResponse.body).error).toContain('sudah dipetakan')
+
     const accountLoginResponse = await handler(makeEvent('POST', {
       action: 'login',
       username: 'SUPPORT-BARU@EXAMPLE.COM',
@@ -240,6 +270,7 @@ describe('Turso API authentication and data access', () => {
     const backup = JSON.parse(backupResponse.body).result
     expect(backup.version).toBe(3)
     expect(backup.tables.user).toHaveLength(8)
+    expect(backup.tables.user.find((user) => user.id === dispatcher.id).login_account_id).toBe(accountRows[0].id)
     expect(backup.tables.jadwal_jaga_v2).toHaveLength(1)
     expect(backup.tables.akun_login).toHaveLength(1)
     expect(backup.tables.jabatan).toHaveLength(1)
@@ -262,6 +293,8 @@ describe('Turso API authentication and data access', () => {
     expect(JSON.parse(restoredBookmarks.body).result).toHaveLength(1)
     const restoredAccounts = await handler(makeEvent('POST', { action: 'loginAccounts' }, sessionCookie))
     expect(JSON.parse(restoredAccounts.body).result).toHaveLength(1)
+    const restoredUsers = await handler(makeEvent('POST', { action: 'users' }, sessionCookie))
+    expect(JSON.parse(restoredUsers.body).result.find((user) => user.id === dispatcher.id).login_account_id).toBe(accountRows[0].id)
     const restoredV2 = await handler(makeEvent('POST', {
       action: 'existingDateV2',
       tanggal: '2026-12-01',
@@ -288,6 +321,18 @@ describe('Turso API authentication and data access', () => {
     expect(JSON.parse(restoredLegacyUsers.body).result.every((user) => user.role === 'support')).toBe(true)
     const preservedAccounts = await handler(makeEvent('POST', { action: 'loginAccounts' }, sessionCookie))
     expect(JSON.parse(preservedAccounts.body).result).toHaveLength(1)
+
+    const deleteMappedAccountResponse = await handler(makeEvent('POST', {
+      action: 'deleteLoginAccount',
+      id: accountRows[0].id,
+    }, sessionCookie))
+    expect(deleteMappedAccountResponse.statusCode).toBe(200)
+    const unmappedUsersResponse = await handler(makeEvent('POST', { action: 'users' }, sessionCookie))
+    expect(JSON.parse(unmappedUsersResponse.body).result.find((user) => user.id === dispatcher.id)).toMatchObject({
+      login_account_id: null,
+      login_account_nama: null,
+      login_account_username: null,
+    })
 
     const sessionResponse = await handler(makeEvent('GET', 'session', sessionCookie))
     expect(JSON.parse(sessionResponse.body).authenticated).toBe(true)

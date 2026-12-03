@@ -20,6 +20,7 @@ const ICONS = {
   logout: ['M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4', 'M16 17l5-5-5-5', 'M21 12H9'],
   panel: ['M3 5h18v14H3z', 'M9 5v14'],
   more: ['M5 12h.01', 'M12 12h.01', 'M19 12h.01'],
+  report: ['M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z', 'M14 2v6h6', 'M8 13h8', 'M8 17h8', 'M8 9h2'],
 }
 
 function Icon({ name }) {
@@ -43,6 +44,7 @@ const PAGES = [
   { to: '/bookmark', label: 'Bookmark', icon: 'bookmark', group: 'Data master' },
   { to: '/riwayat', label: 'Riwayat jaga', short: 'Riwayat', icon: 'history', group: 'Laporan', tab: true },
   { to: '/statistik', label: 'Statistik', icon: 'chart', group: 'Laporan', tab: true },
+  { to: '/laporan-bulanan', label: 'Laporan bulanan', icon: 'report', group: 'Laporan' },
   { to: '/aktivitas', label: 'Log aktivitas', short: 'Aktivitas', icon: 'activity', group: 'Sistem' },
   { to: '/backup', label: 'Backup data', short: 'Backup', icon: 'database', group: 'Sistem' },
 ]
@@ -114,12 +116,24 @@ export default function Layout() {
   const { logout } = useDb()
   const location = useLocation()
   const navigate = useNavigate()
+  const [cacheWarning, setCacheWarning] = useState(null)
 
   const [collapsed, setCollapsed] = useState(() => {
     try { return localStorage.getItem('dw-sidebar') === '1' } catch { return false }
   })
   const [jumpOpen, setJumpOpen] = useState(false)
   const [sheetOpen, setSheetOpen] = useState(false)
+
+  useEffect(() => {
+    const showCacheWarning = (event) => setCacheWarning(event.detail || {})
+    const clearCacheWarning = () => setCacheWarning(null)
+    window.addEventListener('jaga-cache-fallback', showCacheWarning)
+    window.addEventListener('jaga-cache-refresh', clearCacheWarning)
+    return () => {
+      window.removeEventListener('jaga-cache-fallback', showCacheWarning)
+      window.removeEventListener('jaga-cache-refresh', clearCacheWarning)
+    }
+  }, [])
 
   const toggleSidebar = () => {
     setCollapsed((c) => {
@@ -214,6 +228,19 @@ export default function Layout() {
         </header>
 
         <main className="dw-content">
+          {cacheWarning && (
+            <div className="mb-4 rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-950" role="status">
+              Turso tidak dapat diakses. Sebagian data berasal dari cache perangkat dan mungkin sudah kedaluwarsa
+              {cacheWarning.updatedAt
+                ? ` (terakhir diperbarui ${new Intl.DateTimeFormat('id-ID', {
+                    dateStyle: 'medium',
+                    timeStyle: 'short',
+                    timeZone: 'Asia/Jakarta',
+                  }).format(new Date(cacheWarning.updatedAt))} WIB).`
+                : '.'}
+              {' '}Perubahan data tidak dapat disimpan saat ini.
+            </div>
+          )}
           <div className="dw-page" key={location.pathname}>
             <Outlet />
           </div>

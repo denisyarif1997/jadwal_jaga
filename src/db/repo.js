@@ -29,10 +29,10 @@ export const repo = {
     cachedCallApi('activityLogs', filters, { ttlMs: TTL_DYNAMIC }),
 
   // ---------- Tulis (invalidasi cache terkait) ----------
-  addUser: (nama, noHp, wilayahId, aktif) =>
-    cachedCallApi('addUser', { nama, noHp, wilayahId, aktif }),
-  updateUser: (id, nama, noHp, wilayahId, aktif) =>
-    cachedCallApi('updateUser', { id, nama, noHp, wilayahId, aktif }),
+  addUser: (nama, noHp, wilayahId, aktif, loginAccountId) =>
+    cachedCallApi('addUser', { nama, noHp, wilayahId, aktif, loginAccountId }),
+  updateUser: (id, nama, noHp, wilayahId, aktif, loginAccountId) =>
+    cachedCallApi('updateUser', { id, nama, noHp, wilayahId, aktif, loginAccountId }),
   deleteUser: (id) => cachedCallApi('deleteUser', { id }),
 
   addLoginAccount: (nama, username, password, jabatanId, aktif) =>

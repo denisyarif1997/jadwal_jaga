@@ -1,5 +1,5 @@
 import { callApi } from '../db/database'
-import { cacheGet, cacheSet, cacheDel, cacheDelMany } from './cache'
+import { cacheGetEntry, cacheSet, cacheDel, cacheDelMany } from './cache'
 
 // TTL (milidetik)
 const TTL_REF = 5 * 60 * 1000 // data referensi: 5 menit
@@ -41,8 +41,8 @@ const WRITE_INVALIDATE = {
   updateUser: ['users:{}', 'activeSupport:{}'],
   deleteUser: ['users:{}', 'activeSupport:{}'],
   addLoginAccount: ['loginAccounts:{}'],
-  updateLoginAccount: ['loginAccounts:{}'],
-  deleteLoginAccount: ['loginAccounts:{}'],
+  updateLoginAccount: ['loginAccounts:{}', 'users:{}'],
+  deleteLoginAccount: ['loginAccounts:{}', 'users:{}'],
   addJabatan: ['jabatan:{}'],
   updateJabatan: ['jabatan:{}'],
   deleteJabatan: ['jabatan:{}'],
@@ -102,11 +102,17 @@ function ttlFor(action) {
   return TTL_REF
 }
 
+function notifyCacheState(type, detail = {}) {
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent(type, { detail }))
+  }
+}
+
 /**
  * Pemanggil API dengan cache sisi klien (IndexedDB).
  *
  * - Aksi baca: kembalikan cache jika masih segar; jika tidak, ambil dari API,
- *   simpan ke cache, lalu kembalikan.
+ *   simpan ke cache, lalu kembalikan. Jika API gagal, gunakan cache lama.
  * - Aksi tulis: jalankan API, lalu invalidasi cache terkait sehingga data
  *   berikutnya akan diambil segar dari server.
  *
@@ -124,19 +130,27 @@ export async function cachedCallApi(action, payload = {}, options = {}) {
 
   const isRead = READ_ACTIONS.has(action)
   const key = buildCacheKey(action, payload)
+  const cachedEntry = isRead ? await cacheGetEntry(key) : null
 
-  // Baca dari cache jika masih valid
-  if (isRead) {
-    const cached = await cacheGet(key)
-    if (cached !== null) return cached
+  if (cachedEntry && !cachedEntry.expired) {
+    return cachedEntry.value
   }
 
-  // Eksekusi ke API server
-  const result = await callApi(action, payload)
+  let result
+  try {
+    result = await callApi(action, payload)
+  } catch (error) {
+    if (isRead && cachedEntry) {
+      notifyCacheState('jaga-cache-fallback', { updatedAt: cachedEntry.updatedAt })
+      return cachedEntry.value
+    }
+    throw error
+  }
 
   // Simpan hasil baca ke cache
   if (isRead) {
     await cacheSet(key, result, ttlFor(action))
+    notifyCacheState('jaga-cache-refresh')
   }
 
   // Tulis: invalidasi cache terkait

@@ -44,6 +44,7 @@ const schema = [
     wilayah_id INTEGER REFERENCES wilayah(id) ON DELETE SET NULL,
     role TEXT NOT NULL DEFAULT 'support' CHECK(role IN ('admin','support')),
     jenis_support TEXT NOT NULL DEFAULT 'dispatcher' CHECK(jenis_support IN ('dispatcher','resolver')),
+    login_account_id INTEGER REFERENCES akun_login(id) ON DELETE SET NULL,
     aktif INTEGER NOT NULL DEFAULT 1,
     created_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
   )`,
@@ -233,6 +234,10 @@ async function initialize() {
       if (!userColumns.includes('jenis_support')) {
         await execute("ALTER TABLE user ADD COLUMN jenis_support TEXT NOT NULL DEFAULT 'dispatcher' CHECK(jenis_support IN ('dispatcher','resolver'))")
       }
+      if (!userColumns.includes('login_account_id')) {
+        await execute('ALTER TABLE user ADD COLUMN login_account_id INTEGER REFERENCES akun_login(id) ON DELETE SET NULL')
+      }
+      await execute('CREATE UNIQUE INDEX IF NOT EXISTS idx_user_login_account ON user(login_account_id)')
       await execute("UPDATE user SET role='support',jenis_support='dispatcher' WHERE role!='support' OR jenis_support!='dispatcher'")
       const jagaColumns = (await execute("PRAGMA table_info(nama_support_jaga)")).map((row) => row.name)
       if (!jagaColumns.includes('shift_id')) {
@@ -292,9 +297,12 @@ async function initialize() {
 
 async function listUsers() {
   return execute(`SELECT u.id,u.nama,u.no_hp,u.wilayah_id,u.aktif,u.created_at,
-      'support' AS role,
-      w.nama AS wilayah_nama FROM user u
-    LEFT JOIN wilayah w ON w.id=u.wilayah_id ORDER BY u.nama`)
+      u.login_account_id,'support' AS role,
+      w.nama AS wilayah_nama,a.nama AS login_account_nama,a.username AS login_account_username
+    FROM user u
+    LEFT JOIN wilayah w ON w.id=u.wilayah_id
+    LEFT JOIN akun_login a ON a.id=u.login_account_id
+    ORDER BY u.nama`)
 }
 
 function requiredText(value, label, maxLength = 100) {
@@ -363,6 +371,23 @@ async function validateJabatanId(id) {
   if (!rows.length) throw badRequest('Jabatan tidak ditemukan')
 }
 
+function parseLoginAccountId(value) {
+  if (value === '' || value === null || value === undefined) return null
+  const id = Number(value)
+  if (!Number.isInteger(id) || id < 1) throw badRequest('Akun aplikasi tidak valid')
+  return id
+}
+
+async function validateLoginAccountId(accountId, userId = null) {
+  if (accountId === null) return
+  const accounts = await execute('SELECT id FROM akun_login WHERE id=?', [accountId])
+  if (!accounts.length) throw badRequest('Akun aplikasi tidak ditemukan')
+  const args = userId === null ? [accountId] : [accountId, userId]
+  const where = userId === null ? 'login_account_id=?' : 'login_account_id=? AND id!=?'
+  const mappedUsers = await execute(`SELECT id FROM user WHERE ${where}`, args)
+  if (mappedUsers.length) throw badRequest('Akun aplikasi sudah dipetakan ke user support lain')
+}
+
 async function listLoginAccounts() {
   return execute(`SELECT a.id,a.nama,a.username,a.jabatan_id,a.aktif,a.created_at,
       j.nama AS jabatan_nama
@@ -423,7 +448,10 @@ async function updateLoginAccount(input) {
 async function deleteLoginAccount(idValue) {
   const id = Number(idValue)
   if (!Number.isInteger(id) || id < 1) throw badRequest('Akun tidak valid')
-  await execute('DELETE FROM akun_login WHERE id=?', [id])
+  await transaction(async (tx) => {
+    await tx.execute({ sql: 'UPDATE user SET login_account_id=NULL WHERE login_account_id=?', args: [id] })
+    await tx.execute({ sql: 'DELETE FROM akun_login WHERE id=?', args: [id] })
+  })
   return { deleted: true }
 }
 
@@ -842,8 +870,8 @@ async function backupImport(data) {
     }
     for (const row of data.tables.user) {
       await tx.execute({
-        sql: 'INSERT INTO user(id,nama,no_hp,wilayah_id,role,jenis_support,aktif,created_at) VALUES(?,?,?,?,?,?,?,?)',
-        args: [row.id, row.nama, row.no_hp, row.wilayah_id, 'support', 'dispatcher', row.aktif, row.created_at],
+        sql: 'INSERT INTO user(id,nama,no_hp,wilayah_id,role,jenis_support,login_account_id,aktif,created_at) VALUES(?,?,?,?,?,?,?,?,?)',
+        args: [row.id, row.nama, row.no_hp, row.wilayah_id, 'support', 'dispatcher', row.login_account_id || null, row.aktif, row.created_at],
       })
     }
     for (const row of data.tables.rumah_sakit) {
@@ -937,13 +965,17 @@ async function dispatch(action, input) {
     case 'updateJabatan': return updateJabatan(input)
     case 'deleteJabatan': return deleteJabatan(input.id)
     case 'addUser': {
-      await execute('INSERT INTO user(nama,no_hp,wilayah_id,role,jenis_support,aktif) VALUES(?,?,?,?,?,?)',
-        [input.nama, input.noHp, input.wilayahId || null, 'support', 'dispatcher', input.aktif])
+      const loginAccountId = parseLoginAccountId(input.loginAccountId)
+      await validateLoginAccountId(loginAccountId)
+      await execute('INSERT INTO user(nama,no_hp,wilayah_id,role,jenis_support,login_account_id,aktif) VALUES(?,?,?,?,?,?,?)',
+        [input.nama, input.noHp, input.wilayahId || null, 'support', 'dispatcher', loginAccountId, input.aktif])
       return { saved: true }
     }
     case 'updateUser': {
-      await execute('UPDATE user SET nama=?,no_hp=?,wilayah_id=?,role=?,jenis_support=?,aktif=? WHERE id=?',
-        [input.nama, input.noHp, input.wilayahId || null, 'support', 'dispatcher', input.aktif, input.id])
+      const loginAccountId = parseLoginAccountId(input.loginAccountId)
+      await validateLoginAccountId(loginAccountId, Number(input.id))
+      await execute('UPDATE user SET nama=?,no_hp=?,wilayah_id=?,role=?,jenis_support=?,login_account_id=?,aktif=? WHERE id=?',
+        [input.nama, input.noHp, input.wilayahId || null, 'support', 'dispatcher', loginAccountId, input.aktif, input.id])
       return { saved: true }
     }
     case 'deleteUser':
@@ -1018,9 +1050,16 @@ async function dispatch(action, input) {
       const where = []
       const args = []
       if (filters.tanggal) { where.push('j.tanggal=?'); args.push(filters.tanggal) }
+      if (filters.month) {
+        const month = String(filters.month)
+        if (!/^\d{4}-\d{2}$/.test(month)) throw badRequest('Bulan tidak valid')
+        where.push("j.tanggal>=? AND j.tanggal<=?")
+        args.push(`${month}-01`, `${month}-31`)
+      }
       if (filters.rsId) { where.push('j.rumah_sakit_id=?'); args.push(Number(filters.rsId)) }
       if (filters.userId) { where.push('j.user_id=?'); args.push(Number(filters.userId)) }
       if (filters.shiftId) { where.push('j.shift_id=?'); args.push(Number(filters.shiftId)) }
+      if (filters.wilayahId) { where.push('r.wilayah_id=?'); args.push(Number(filters.wilayahId)) }
       return execute(`SELECT j.*,u.nama AS support_nama,r.nama AS rs_nama,r.iprs,
         r.tingkat_keramaian_grup,r.wilayah_id,w.nama AS wilayah_nama,
         s.nama AS shift_nama,s.kode AS shift_kode,s.jam_mulai,s.jam_selesai
