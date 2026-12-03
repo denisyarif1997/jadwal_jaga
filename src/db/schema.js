@@ -15,6 +15,15 @@ CREATE TABLE IF NOT EXISTS wilayah (
   aktif INTEGER NOT NULL DEFAULT 1,
   created_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
 );
+CREATE TABLE IF NOT EXISTS shift (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  nama TEXT NOT NULL UNIQUE,
+  kode TEXT NOT NULL UNIQUE,
+  jam_mulai TEXT NOT NULL DEFAULT '',
+  jam_selesai TEXT NOT NULL DEFAULT '',
+  aktif INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+);
 CREATE TABLE IF NOT EXISTS rumah_sakit (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   nama TEXT NOT NULL,
@@ -30,6 +39,7 @@ CREATE TABLE IF NOT EXISTS nama_support_jaga (
   tanggal TEXT NOT NULL,
   rumah_sakit_id INTEGER NOT NULL REFERENCES rumah_sakit(id) ON DELETE CASCADE,
   user_id INTEGER NOT NULL REFERENCES user(id) ON DELETE CASCADE,
+  shift_id INTEGER REFERENCES shift(id) ON DELETE SET NULL,
   bobot INTEGER NOT NULL,
   created_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
 );
@@ -39,6 +49,10 @@ CREATE INDEX IF NOT EXISTS idx_jaga_rs ON nama_support_jaga(rumah_sakit_id);
 `
 
 export function migrate(db) {
+  const jagaCols = db.exec("PRAGMA table_info(nama_support_jaga)")[0]?.values.map((row) => row[1]) ?? []
+  if (!jagaCols.includes('shift_id')) {
+    db.run('ALTER TABLE nama_support_jaga ADD COLUMN shift_id INTEGER REFERENCES shift(id) ON DELETE SET NULL')
+  }
   const rsCols = db.exec("PRAGMA table_info(rumah_sakit)")[0]?.values.map((row) => row[1]) ?? []
   if (!rsCols.includes('wilayah_id')) {
     db.run('ALTER TABLE rumah_sakit ADD COLUMN wilayah_id INTEGER REFERENCES wilayah(id) ON DELETE SET NULL')
@@ -50,6 +64,19 @@ export function migrate(db) {
 }
 
 export function seedIfEmpty(db) {
+  const shiftCount = db.exec('SELECT COUNT(*) AS count FROM shift')[0]?.values[0][0] ?? 0
+  if (!shiftCount) {
+    const shifts = [
+      ['Office', 'OFFICE'],
+      ['Shift 1', 'SHIFT1'],
+      ['Shift 2', 'SHIFT2'],
+      ['Shift 3', 'SHIFT3'],
+    ]
+    shifts.forEach(([nama, kode]) => db.run(
+      'INSERT INTO shift (nama, kode, jam_mulai, jam_selesai, aktif) VALUES (?, ?, ?, ?, 1)',
+      [nama, kode, '', ''],
+    ))
+  }
   const userCount = db.exec('SELECT COUNT(*) AS count FROM user')[0]?.values[0][0] ?? 0
   if (!userCount) {
     const names = ['Andi', 'Budi', 'Citra', 'Dewi', 'Eko', 'Fajar']

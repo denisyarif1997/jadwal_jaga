@@ -52,7 +52,7 @@ export function kocokAdil({ rumahSakit, supports, riwayat }) {
   return hasil
 }
 
-export function kocokSatuWilayah({ wilayah, rumahSakit, supports, riwayat }) {
+export function kocokSatuWilayah({ wilayah, rumahSakit, supports, riwayat, shiftId = null }) {
   const rsWilayah = rumahSakit.filter((rs) => rs.wilayah_id === wilayah.id)
   const usersWilayah = supports.filter((u) => u.wilayah_id === wilayah.id)
 
@@ -68,12 +68,13 @@ export function kocokSatuWilayah({ wilayah, rumahSakit, supports, riwayat }) {
     ...item,
     wilayah_id: wilayah.id,
     wilayah_nama: wilayah.nama,
+    shift_id: shiftId,
   }))
 
   return { hasil: hasilWilayah, detail }
 }
 
-export function kocokAdilPerWilayah({ wilayahs, rumahSakit, supports, riwayat }) {
+export function kocokAdilPerWilayah({ wilayahs, rumahSakit, supports, riwayat, shiftId = null }) {
   const hasil = []
   const detail = []
 
@@ -83,6 +84,7 @@ export function kocokAdilPerWilayah({ wilayahs, rumahSakit, supports, riwayat })
       rumahSakit,
       supports,
       riwayat,
+      shiftId,
     })
 
     for (const item of detailWilayah) {

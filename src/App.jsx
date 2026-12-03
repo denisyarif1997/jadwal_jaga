@@ -12,6 +12,7 @@ import Riwayat from './pages/Riwayat'
 import Statistik from './pages/Statistik'
 import Aktivitas from './pages/Aktivitas'
 import Backup from './pages/Backup'
+import Shift from './pages/Shift'
 
 export default function App() {
   return (
@@ -23,6 +24,7 @@ export default function App() {
             <Route path="/kocok" element={<Kocok />} />
             <Route path="/rumah-sakit" element={<RumahSakit />} />
             <Route path="/wilayah" element={<Wilayah />} />
+            <Route path="/shift" element={<Shift />} />
             <Route path="/user" element={<UserSupport />} />
             <Route path="/manajemen-user" element={<ManajemenUser />} />
             <Route path="/bookmark" element={<Bookmark />} />

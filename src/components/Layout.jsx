@@ -36,6 +36,7 @@ const PAGES = [
   { to: '/kocok', label: 'Kocok jaga', short: 'Kocok', icon: 'dice', group: 'Menu utama', tab: true },
   { to: '/rumah-sakit', label: 'Rumah sakit', icon: 'hospital', group: 'Data master' },
   { to: '/wilayah', label: 'Wilayah', icon: 'map', group: 'Data master' },
+  { to: '/shift', label: 'Shift', icon: 'activity', group: 'Data master' },
   { to: '/user', label: 'User support', icon: 'users', group: 'Data master' },
   { to: '/manajemen-user', label: 'Manajemen user', icon: 'shield', group: 'Data master' },
   { to: '/bookmark', label: 'Bookmark', icon: 'bookmark', group: 'Data master' },

@@ -13,6 +13,8 @@ export const repo = {
   rumahSakit: () => cachedCallApi('rumahSakit', {}, { ttlMs: TTL_REF }),
   wilayah: () => cachedCallApi('wilayah', {}, { ttlMs: TTL_REF }),
   wilayahAll: () => cachedCallApi('wilayahAll', {}, { ttlMs: TTL_REF }),
+  shift: () => cachedCallApi('shift', {}, { ttlMs: TTL_REF }),
+  shiftAll: () => cachedCallApi('shiftAll', {}, { ttlMs: TTL_REF }),
 
   bookmarks: () => cachedCallApi('bookmarks', {}, { ttlMs: TTL_REF }),
   activeSupport: () => cachedCallApi('activeSupport', {}, { ttlMs: TTL_REF }),
@@ -68,6 +70,12 @@ export const repo = {
   updateWilayah: (id, nama, aktif) =>
     cachedCallApi('updateWilayah', { id, nama, aktif }),
   deleteWilayah: (id) => cachedCallApi('deleteWilayah', { id }),
+
+  addShift: (nama, kode, jamMulai, jamSelesai, aktif) =>
+    cachedCallApi('addShift', { nama, kode, jamMulai, jamSelesai, aktif }),
+  updateShift: (id, nama, kode, jamMulai, jamSelesai, aktif) =>
+    cachedCallApi('updateShift', { id, nama, kode, jamMulai, jamSelesai, aktif }),
+  deleteShift: (id) => cachedCallApi('deleteShift', { id }),
 
   addBookmark: (nama, url, deskripsi) =>
     cachedCallApi('addBookmark', { nama, url, deskripsi }),

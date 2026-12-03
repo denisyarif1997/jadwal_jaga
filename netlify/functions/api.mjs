@@ -28,6 +28,15 @@ const schema = [
     aktif INTEGER NOT NULL DEFAULT 1,
     created_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
   )`,
+  `CREATE TABLE IF NOT EXISTS shift (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    nama TEXT NOT NULL COLLATE NOCASE UNIQUE,
+    kode TEXT NOT NULL COLLATE NOCASE UNIQUE,
+    jam_mulai TEXT NOT NULL DEFAULT '',
+    jam_selesai TEXT NOT NULL DEFAULT '',
+    aktif INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+  )`,
   `CREATE TABLE IF NOT EXISTS user (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     nama TEXT NOT NULL,
@@ -52,6 +61,7 @@ const schema = [
     tanggal TEXT NOT NULL,
     rumah_sakit_id INTEGER NOT NULL REFERENCES rumah_sakit(id) ON DELETE CASCADE,
     user_id INTEGER NOT NULL REFERENCES user(id) ON DELETE CASCADE,
+    shift_id INTEGER REFERENCES shift(id) ON DELETE SET NULL,
     bobot INTEGER NOT NULL,
     created_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
   )`,
@@ -207,6 +217,10 @@ async function initialize() {
     initialized = (async () => {
       const client = getDb()
       await client.batch(schema, 'write')
+        const jagaColumns = (await execute("PRAGMA table_info(nama_support_jaga)")).map((row) => row.name)
+        if (!jagaColumns.includes('shift_id')) {
+          await execute('ALTER TABLE nama_support_jaga ADD COLUMN shift_id INTEGER REFERENCES shift(id) ON DELETE SET NULL')
+        }
       await transaction(async (tx) => {
         const count = async (table) => Number((await execute(
           `SELECT COUNT(*) AS count FROM ${table}`,
@@ -225,6 +239,14 @@ async function initialize() {
         if (!await count('wilayah')) {
           for (const nama of ['Wilayah 1', 'Wilayah 2', 'Wilayah 3', 'Wilayah 4']) {
             await tx.execute({ sql: 'INSERT INTO wilayah(nama,aktif) VALUES(?,1)', args: [nama] })
+          }
+        }
+        if (!await count('shift')) {
+          for (const [nama, kode] of [['Office', 'OFFICE'], ['Shift 1', 'SHIFT1'], ['Shift 2', 'SHIFT2'], ['Shift 3', 'SHIFT3']]) {
+            await tx.execute({
+              sql: 'INSERT INTO shift(nama,kode,jam_mulai,jam_selesai,aktif) VALUES(?,?,?,?,1)',
+              args: [nama, kode, '', ''],
+            })
           }
         }
         if (!await count('rumah_sakit')) {
@@ -475,8 +497,8 @@ async function saveBatch(batchId, tanggal, hasil) {
     await tx.execute({ sql: 'DELETE FROM nama_support_jaga WHERE tanggal=?', args: [tanggal] })
     for (const item of hasil) {
       await tx.execute({
-        sql: 'INSERT INTO nama_support_jaga(batch_id,tanggal,rumah_sakit_id,user_id,bobot) VALUES(?,?,?,?,?)',
-        args: [batchId, tanggal, item.rumah_sakit_id, item.user_id, item.bobot],
+        sql: 'INSERT INTO nama_support_jaga(batch_id,tanggal,rumah_sakit_id,user_id,shift_id,bobot) VALUES(?,?,?,?,?,?)',
+        args: [batchId, tanggal, item.rumah_sakit_id, item.user_id, item.shift_id || null, item.bobot],
       })
     }
   })
@@ -601,6 +623,12 @@ function buildActivityEntry(action, input, result) {
       return { kategori: 'Wilayah', aksi: 'Ubah wilayah', detail: input.nama }
     case 'deleteWilayah':
       return { kategori: 'Wilayah', aksi: 'Hapus wilayah', detail: `ID #${input.id}` }
+    case 'addShift':
+      return { kategori: 'Shift', aksi: 'Tambah shift', detail: `${input.nama} (${input.kode})` }
+    case 'updateShift':
+      return { kategori: 'Shift', aksi: 'Ubah shift', detail: `${input.nama} (${input.kode})` }
+    case 'deleteShift':
+      return { kategori: 'Shift', aksi: 'Hapus shift', detail: `ID #${input.id}` }
     case 'addUser':
       return { kategori: 'User Support', aksi: 'Tambah support', detail: input.nama }
     case 'updateUser':
@@ -676,7 +704,7 @@ async function listActivityLogs(filters = {}) {
 
 async function backupExport() {
   const tables = {}
-  for (const table of ['jabatan', 'akun_login', 'wilayah', 'user', 'rumah_sakit', 'nama_support_jaga', 'bookmark', 'log_aktivitas']) {
+  for (const table of ['jabatan', 'akun_login', 'wilayah', 'shift', 'user', 'rumah_sakit', 'nama_support_jaga', 'bookmark', 'log_aktivitas']) {
     tables[table] = await execute(`SELECT * FROM ${table} ORDER BY id`)
   }
   return { version: 2, tables }
@@ -692,7 +720,7 @@ async function backupImport(data) {
     throw new Error('File backup deni-workspace tidak valid')
   }
   await transaction(async (tx) => {
-    for (const table of ['nama_support_jaga', 'rumah_sakit', 'user', 'wilayah']) {
+    for (const table of ['nama_support_jaga', 'rumah_sakit', 'user', 'wilayah', 'shift']) {
       await tx.execute({ sql: `DELETE FROM ${table}` })
     }
     if (isVersion2) {
@@ -721,6 +749,21 @@ async function backupImport(data) {
         args: [row.id, row.nama, row.aktif, row.created_at],
       })
     }
+    if (Array.isArray(data.tables.shift)) {
+      for (const row of data.tables.shift) {
+        await tx.execute({
+          sql: 'INSERT INTO shift(id,nama,kode,jam_mulai,jam_selesai,aktif,created_at) VALUES(?,?,?,?,?,?,?)',
+          args: [row.id, row.nama, row.kode, row.jam_mulai || '', row.jam_selesai || '', row.aktif, row.created_at],
+        })
+      }
+    } else {
+      for (const [nama, kode] of [['Office', 'OFFICE'], ['Shift 1', 'SHIFT1'], ['Shift 2', 'SHIFT2'], ['Shift 3', 'SHIFT3']]) {
+        await tx.execute({
+          sql: 'INSERT INTO shift(nama,kode,jam_mulai,jam_selesai,aktif) VALUES(?,?,?,?,1)',
+          args: [nama, kode, '', ''],
+        })
+      }
+    }
     for (const row of data.tables.user) {
       await tx.execute({
         sql: 'INSERT INTO user(id,nama,no_hp,wilayah_id,role,aktif,created_at) VALUES(?,?,?,?,?,?,?)',
@@ -735,8 +778,8 @@ async function backupImport(data) {
     }
     for (const row of data.tables.nama_support_jaga) {
       await tx.execute({
-        sql: 'INSERT INTO nama_support_jaga(id,batch_id,tanggal,rumah_sakit_id,user_id,bobot,created_at) VALUES(?,?,?,?,?,?,?)',
-        args: [row.id, row.batch_id, row.tanggal, row.rumah_sakit_id, row.user_id, row.bobot, row.created_at],
+        sql: 'INSERT INTO nama_support_jaga(id,batch_id,tanggal,rumah_sakit_id,user_id,shift_id,bobot,created_at) VALUES(?,?,?,?,?,?,?,?)',
+        args: [row.id, row.batch_id, row.tanggal, row.rumah_sakit_id, row.user_id, row.shift_id || null, row.bobot, row.created_at],
       })
     }
     if (Array.isArray(data.tables.bookmark)) {
@@ -763,12 +806,18 @@ async function backupImport(data) {
 
 async function resetData() {
   await transaction(async (tx) => {
-    for (const table of ['nama_support_jaga', 'rumah_sakit', 'user', 'wilayah']) {
+    for (const table of ['nama_support_jaga', 'rumah_sakit', 'user', 'wilayah', 'shift']) {
       await tx.execute({ sql: `DELETE FROM ${table}` })
     }
-    await tx.execute({ sql: "DELETE FROM sqlite_sequence WHERE name IN ('nama_support_jaga','rumah_sakit','user','wilayah')" })
+    await tx.execute({ sql: "DELETE FROM sqlite_sequence WHERE name IN ('nama_support_jaga','rumah_sakit','user','wilayah','shift')" })
     for (const nama of ['Wilayah 1', 'Wilayah 2', 'Wilayah 3', 'Wilayah 4']) {
       await tx.execute({ sql: 'INSERT INTO wilayah(nama,aktif) VALUES(?,1)', args: [nama] })
+    }
+    for (const [nama, kode] of [['Office', 'OFFICE'], ['Shift 1', 'SHIFT1'], ['Shift 2', 'SHIFT2'], ['Shift 3', 'SHIFT3']]) {
+      await tx.execute({
+        sql: 'INSERT INTO shift(nama,kode,jam_mulai,jam_selesai,aktif) VALUES(?,?,?,?,1)',
+        args: [nama, kode, '', ''],
+      })
     }
     for (const nama of ['Andi', 'Budi', 'Citra', 'Dewi', 'Eko', 'Fajar']) {
       await tx.execute({ sql: "INSERT INTO user(nama,role,aktif) VALUES(?,'support',1)", args: [nama] })
@@ -837,6 +886,19 @@ async function dispatch(action, input) {
     case 'deleteWilayah':
       await execute('DELETE FROM wilayah WHERE id=?', [input.id])
       return { deleted: true }
+    case 'shift': return execute('SELECT * FROM shift WHERE aktif=1 ORDER BY id')
+    case 'shiftAll': return execute('SELECT * FROM shift ORDER BY id')
+    case 'addShift':
+      await execute('INSERT INTO shift(nama,kode,jam_mulai,jam_selesai,aktif) VALUES(?,?,?,?,?)',
+        [input.nama, input.kode, input.jamMulai || '', input.jamSelesai || '', input.aktif])
+      return { saved: true }
+    case 'updateShift':
+      await execute('UPDATE shift SET nama=?,kode=?,jam_mulai=?,jam_selesai=?,aktif=? WHERE id=?',
+        [input.nama, input.kode, input.jamMulai || '', input.jamSelesai || '', input.aktif, input.id])
+      return { saved: true }
+    case 'deleteShift':
+      await execute('DELETE FROM shift WHERE id=?', [input.id])
+      return { deleted: true }
     case 'bookmarks': return listBookmarks()
     case 'addBookmark': return addBookmark(input)
     case 'updateBookmark': return updateBookmark(input)
@@ -846,7 +908,7 @@ async function dispatch(action, input) {
         LEFT JOIN wilayah w ON w.id=u.wilayah_id
         WHERE u.role='support' AND u.aktif=1 ORDER BY u.nama`)
     case 'historyWindow':
-      return execute(`SELECT user_id,rumah_sakit_id,bobot,tanggal FROM nama_support_jaga
+      return execute(`SELECT user_id,rumah_sakit_id,shift_id,bobot,tanggal FROM nama_support_jaga
         WHERE tanggal>=date('now','localtime',?) ORDER BY tanggal ASC,id ASC`,
       [`-${Math.max(1, Math.min(365, Number(input.days) || 30))} days`])
     case 'existingDate':
@@ -864,12 +926,15 @@ async function dispatch(action, input) {
       if (filters.tanggal) { where.push('j.tanggal=?'); args.push(filters.tanggal) }
       if (filters.rsId) { where.push('j.rumah_sakit_id=?'); args.push(Number(filters.rsId)) }
       if (filters.userId) { where.push('j.user_id=?'); args.push(Number(filters.userId)) }
+      if (filters.shiftId) { where.push('j.shift_id=?'); args.push(Number(filters.shiftId)) }
       return execute(`SELECT j.*,u.nama AS support_nama,r.nama AS rs_nama,r.iprs,
-        r.tingkat_keramaian_grup,r.wilayah_id,w.nama AS wilayah_nama
+        r.tingkat_keramaian_grup,r.wilayah_id,w.nama AS wilayah_nama,
+        s.nama AS shift_nama,s.kode AS shift_kode,s.jam_mulai,s.jam_selesai
         FROM nama_support_jaga j
         JOIN user u ON u.id=j.user_id
         JOIN rumah_sakit r ON r.id=j.rumah_sakit_id
         LEFT JOIN wilayah w ON w.id=r.wilayah_id
+        LEFT JOIN shift s ON s.id=j.shift_id
         ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
         ORDER BY j.tanggal DESC,j.id DESC`, args)
     }

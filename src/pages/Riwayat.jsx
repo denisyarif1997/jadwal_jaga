@@ -17,9 +17,11 @@ export default function Riwayat() {
   const [rsList, setRsList] = useState([])
   const [users, setUsers] = useState([])
   const [batchId, setBatchId] = useState(null)
+  const [shiftId, setShiftId] = useState('')
+  const [shiftList, setShiftList] = useState([])
   const [swapSourceId, setSwapSourceId] = useState(null)
   const [toast, setToast] = useState('')
-  const pagination = usePagination(rows, `${tanggal}|${rsId}|${userId}`)
+  const pagination = usePagination(rows, `${tanggal}|${rsId}|${userId}|${shiftId}`)
 
   const notify = (message) => { setToast(message); setTimeout(() => setToast(''), 2600) }
   const load = async () => {
@@ -28,25 +30,28 @@ export default function Riwayat() {
         tanggal,
         rsId: rsId ? Number(rsId) : '',
         userId: userId ? Number(userId) : '',
+        shiftId: shiftId ? Number(shiftId) : '',
       }
-      const [hospitals, userRows, historyRows] = await Promise.all([
+      const [hospitals, userRows, historyRows, shifts] = await Promise.all([
         repo.rumahSakit(),
         repo.users(),
         repo.history(filters),
+        repo.shiftAll(),
       ])
       setRsList(hospitals)
       setUsers(userRows)
       setRows(historyRows)
+      setShiftList(shifts)
     } catch (error) {
       notify(error.message)
     }
   }
-  useEffect(() => { load() }, [tanggal, rsId, userId])
+  useEffect(() => { load() }, [tanggal, rsId, userId, shiftId])
 
   const exportCsv = () => {
     const csv = toCsv([
-      ['Tanggal','Rumah Sakit','IPRS','Keramaian','Support','Bobot'],
-      ...rows.map((row) => [row.tanggal,row.rs_nama,row.iprs,row.tingkat_keramaian_grup,row.support_nama,row.bobot]),
+      ['Tanggal','Shift','Rumah Sakit','IPRS','Keramaian','Support','Bobot'],
+      ...rows.map((row) => [row.tanggal,row.shift_nama || '',row.rs_nama,row.iprs,row.tingkat_keramaian_grup,row.support_nama,row.bobot]),
     ])
     const url = URL.createObjectURL(new Blob(['\ufeff' + csv], { type:'text/csv;charset=utf-8' }))
     const link = document.createElement('a')
@@ -104,10 +109,11 @@ export default function Riwayat() {
   return (
     <div className="animate-fade-in">
       <div className="flex items-start justify-between gap-3 mb-6"><div><h1 className="page-title">Riwayat Jaga</h1><p className="mt-1 text-sm text-body">Lihat, ubah, atau tukar PIC penugasan jadwal jaga yang telah dibuat.</p></div><button className="btn-erp-outline" onClick={exportCsv}>⬇ Export CSV</button></div>
-      <div className="mt-5 grid gap-3 md:grid-cols-3">
+      <div className="mt-5 grid gap-3 md:grid-cols-2 xl:grid-cols-4">
         <div><span className="form-label">Tanggal</span><input type="date" className="form-input" value={tanggal} onChange={(e) => { setTanggal(e.target.value); setSwapSourceId(null) }}/></div>
         <div><span className="form-label">Rumah sakit</span><select className="form-input" value={rsId} onChange={(e) => { setRsId(e.target.value); setSwapSourceId(null) }}><option value="">Semua RS</option>{rsList.map((rs) => <option key={rs.id} value={rs.id}>{rs.nama}</option>)}</select></div>
         <div><span className="form-label">Support</span><select className="form-input" value={userId} onChange={(e) => { setUserId(e.target.value); setSwapSourceId(null) }}><option value="">Semua support</option>{users.map((user) => <option key={user.id} value={user.id}>{user.nama}</option>)}</select></div>
+        <div><span className="form-label">Shift</span><select className="form-input" value={shiftId} onChange={(e) => { setShiftId(e.target.value); setSwapSourceId(null) }}><option value="">Semua shift</option>{shiftList.map((shift) => <option key={shift.id} value={shift.id}>{shift.nama}</option>)}</select></div>
       </div>
       {swapSourceRow && (
         <div className="info-callout mt-4 flex flex-wrap items-center justify-between gap-2 rounded-xl px-4 py-2.5 text-sm">
@@ -119,13 +125,14 @@ export default function Riwayat() {
         <div className="erp-card">
           <div className="erp-card-body">
             <table className="erp-table">
-              <thead><tr><th>No</th><th>Tanggal</th><th>Rumah Sakit</th><th>Keramaian</th><th>Support</th><th>Bobot</th><th>Aksi</th></tr></thead>
+              <thead><tr><th>No</th><th>Tanggal</th><th>Shift</th><th>Rumah Sakit</th><th>Keramaian</th><th>Support</th><th>Bobot</th><th>Aksi</th></tr></thead>
               <tbody>{pagination.rows.map((row, index) => {
                 const isSwapSource = swapSourceId === row.id
                 return (
                 <tr key={row.id} className={isSwapSource ? 'bg-amber-50' : ''}>
                   <td className="erp-table-row-number">{pagination.startIndex + index + 1}</td>
                   <td>{formatTanggal(row.tanggal)}</td>
+                  <td>{row.shift_nama || '-'}</td>
                   <td><span className="font-medium">{row.rs_nama}</span><span className="dashboard-table-subtext block">{row.iprs}</span></td>
                   <td><BadgeKeramaian value={row.tingkat_keramaian_grup}/></td>
                   <td>

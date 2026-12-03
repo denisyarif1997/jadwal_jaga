@@ -34,7 +34,7 @@ export function formatWaktu(value) {
   }).format(date)
 }
 
-export function teksWhatsApp(tanggal, items, rsMap, userMap) {
+export function teksWhatsApp(tanggal, items, rsMap, userMap, shiftMap = null) {
   const lines = [`*deni-workspace — ${formatTanggalHari(tanggal)}*`]
   const sortedItems = [...items].sort((a, b) =>
     (userMap.get(a.user_id)?.nama ?? '').localeCompare(
@@ -48,7 +48,8 @@ export function teksWhatsApp(tanggal, items, rsMap, userMap) {
     const user = userMap.get(item.user_id)
     if (rs && user) {
       const wilayah = item.wilayah_nama ?? rs.wilayah_nama ?? '-'
-      lines.push(`${rs.nama} [${wilayah}]: ${user.nama}`)
+      const shiftNama = shiftMap?.get(item.shift_id)?.nama
+      lines.push(`${rs.nama} [${wilayah}${shiftNama ? ` - ${shiftNama}` : ''}]: ${user.nama}`)
     }
   })
   return lines.join('\n')
