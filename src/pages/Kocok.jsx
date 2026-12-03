@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { repo } from '../db/repo'
 import { kocokAdilPerWilayah, kocokSatuWilayah } from '../lib/fairShuffle'
+import { emojiKeramaian } from '../lib/format'
 import BadgeKeramaian from '../components/BadgeKeramaian'
 import ConfirmDialog from '../components/ConfirmDialog'
 import SupportSelect from '../components/SupportSelect'
@@ -493,12 +494,6 @@ function SkeletonGrid({ items }) {
       ))}
     </div>
   )
-}
-
-const EMOJI_KERAMAIAN = { merah: '🔴', kuning: '🟡', hijau: '🟢' }
-
-function emojiKeramaian(value) {
-  return EMOJI_KERAMAIAN[String(value ?? '').trim().toLowerCase()] ?? '⚪'
 }
 
 // Teks untuk WhatsApp: emoji warna mengikuti tingkat_keramaian_grup di master RS

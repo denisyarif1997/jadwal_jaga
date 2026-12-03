@@ -65,6 +65,7 @@ const WRITE_INVALIDATE = {
     'historyWindow:{"days":7}',
     'historyWindow:{"days":30}',
   ],
+  saveBatchV2: ['activityLogs:{}'],
   updateJagaUser: [
     'history:{}',
     'activityLogs:{}',

@@ -29,10 +29,10 @@ export const repo = {
     cachedCallApi('activityLogs', filters, { ttlMs: TTL_DYNAMIC }),
 
   // ---------- Tulis (invalidasi cache terkait) ----------
-  addUser: (nama, noHp, role, wilayahId, aktif) =>
-    cachedCallApi('addUser', { nama, noHp, role, wilayahId, aktif }),
-  updateUser: (id, nama, noHp, role, wilayahId, aktif) =>
-    cachedCallApi('updateUser', { id, nama, noHp, role, wilayahId, aktif }),
+  addUser: (nama, noHp, wilayahId, aktif) =>
+    cachedCallApi('addUser', { nama, noHp, wilayahId, aktif }),
+  updateUser: (id, nama, noHp, wilayahId, aktif) =>
+    cachedCallApi('updateUser', { id, nama, noHp, wilayahId, aktif }),
   deleteUser: (id) => cachedCallApi('deleteUser', { id }),
 
   addLoginAccount: (nama, username, password, jabatanId, aktif) =>
@@ -85,6 +85,10 @@ export const repo = {
 
   saveBatch: (batchId, tanggal, hasil) =>
     cachedCallApi('saveBatch', { batchId, tanggal, hasil }),
+  existingDateV2: (tanggal) =>
+    cachedCallApi('existingDateV2', { tanggal }, { skipCache: true }),
+  saveBatchV2: (batchId, tanggal, hasil) =>
+    cachedCallApi('saveBatchV2', { batchId, tanggal, hasil }),
   updateJagaUser: (id, userId) =>
     cachedCallApi('updateJagaUser', { id, userId }),
   swapJagaUsers: (firstId, secondId) =>

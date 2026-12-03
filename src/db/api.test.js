@@ -62,16 +62,32 @@ describe('Turso API authentication and data access', () => {
     const usersResponse = await handler(makeEvent('POST', { action: 'users' }, sessionCookie))
     expect(usersResponse.statusCode).toBe(200)
     expect(JSON.parse(usersResponse.body).result).toHaveLength(6)
+    expect(JSON.parse(usersResponse.body).result.every((user) => user.role === 'support')).toBe(true)
 
     const addResponse = await handler(makeEvent('POST', {
       action: 'addUser',
       nama: 'Test Support',
       noHp: '',
-      role: 'support',
       wilayahId: null,
       aktif: 1,
     }, sessionCookie))
     expect(addResponse.statusCode).toBe(200)
+
+    const secondUserResponse = await handler(makeEvent('POST', {
+      action: 'addUser',
+      nama: 'Petugas Kedua',
+      noHp: '',
+      wilayahId: null,
+      aktif: 1,
+    }, sessionCookie))
+    expect(secondUserResponse.statusCode).toBe(200)
+    const roleUsersResponse = await handler(makeEvent('POST', { action: 'users' }, sessionCookie))
+    const roleUsers = JSON.parse(roleUsersResponse.body).result
+    const dispatcher = roleUsers.find((user) => user.nama === 'Test Support')
+    const resolver = roleUsers.find((user) => user.nama === 'Petugas Kedua')
+    expect(roleUsers.every((user) => user.role === 'support')).toBe(true)
+    const activeSupportResponse = await handler(makeEvent('POST', { action: 'activeSupport' }, sessionCookie))
+    expect(JSON.parse(activeSupportResponse.body).result).toHaveLength(8)
 
     const jabatanResponse = await handler(makeEvent('POST', {
       action: 'addJabatan',
@@ -178,9 +194,53 @@ describe('Turso API authentication and data access', () => {
     }, sessionCookie))
     expect(updateBookmarkResponse.statusCode).toBe(200)
 
+    const duplicateRoleV2Response = await handler(makeEvent('POST', {
+      action: 'saveBatchV2',
+      batchId: 'batch-v2-duplicate-test',
+      tanggal: '2026-12-01',
+      hasil: [{
+        rumah_sakit_id: 1,
+        dispatcher_id: dispatcher.id,
+        resolver_id: dispatcher.id,
+        shift_id: 1,
+      }],
+    }, sessionCookie))
+    expect(duplicateRoleV2Response.statusCode).toBe(400)
+
+    const overlappingRoleV2Response = await handler(makeEvent('POST', {
+      action: 'saveBatchV2',
+      batchId: 'batch-v2-overlap-test',
+      tanggal: '2026-12-01',
+      hasil: [
+        { rumah_sakit_id: 1, dispatcher_id: dispatcher.id, resolver_id: resolver.id, shift_id: 1 },
+        { rumah_sakit_id: 2, dispatcher_id: resolver.id, resolver_id: dispatcher.id, shift_id: 1 },
+      ],
+    }, sessionCookie))
+    expect(overlappingRoleV2Response.statusCode).toBe(400)
+
+    const saveBatchV2Response = await handler(makeEvent('POST', {
+      action: 'saveBatchV2',
+      batchId: 'batch-v2-test',
+      tanggal: '2026-12-01',
+      hasil: [{
+        rumah_sakit_id: 1,
+        dispatcher_id: dispatcher.id,
+        resolver_id: resolver.id,
+        shift_id: 1,
+      }],
+    }, sessionCookie))
+    expect(saveBatchV2Response.statusCode).toBe(200)
+    const existingDateV2Response = await handler(makeEvent('POST', {
+      action: 'existingDateV2',
+      tanggal: '2026-12-01',
+    }, sessionCookie))
+    expect(JSON.parse(existingDateV2Response.body).result).toHaveLength(1)
+
     const backupResponse = await handler(makeEvent('POST', { action: 'backupExport' }, sessionCookie))
     const backup = JSON.parse(backupResponse.body).result
-    expect(backup.tables.user).toHaveLength(7)
+    expect(backup.version).toBe(3)
+    expect(backup.tables.user).toHaveLength(8)
+    expect(backup.tables.jadwal_jaga_v2).toHaveLength(1)
     expect(backup.tables.akun_login).toHaveLength(1)
     expect(backup.tables.jabatan).toHaveLength(1)
     expect(backup.tables.bookmark).toHaveLength(1)
@@ -202,19 +262,30 @@ describe('Turso API authentication and data access', () => {
     expect(JSON.parse(restoredBookmarks.body).result).toHaveLength(1)
     const restoredAccounts = await handler(makeEvent('POST', { action: 'loginAccounts' }, sessionCookie))
     expect(JSON.parse(restoredAccounts.body).result).toHaveLength(1)
+    const restoredV2 = await handler(makeEvent('POST', {
+      action: 'existingDateV2',
+      tanggal: '2026-12-01',
+    }, sessionCookie))
+    expect(JSON.parse(restoredV2.body).result).toHaveLength(1)
     const legacyRestore = await handler(makeEvent('POST', {
       action: 'backupImport',
       data: {
         version: 1,
         tables: {
           wilayah: backup.tables.wilayah,
-          user: backup.tables.user,
+          user: backup.tables.user.map((user) => {
+            const legacyUser = { ...user, role: user.id === dispatcher.id ? 'admin' : 'support' }
+            delete legacyUser.jenis_support
+            return legacyUser
+          }),
           rumah_sakit: backup.tables.rumah_sakit,
           nama_support_jaga: backup.tables.nama_support_jaga,
         },
       },
     }, sessionCookie))
     expect(legacyRestore.statusCode).toBe(200)
+    const restoredLegacyUsers = await handler(makeEvent('POST', { action: 'users' }, sessionCookie))
+    expect(JSON.parse(restoredLegacyUsers.body).result.every((user) => user.role === 'support')).toBe(true)
     const preservedAccounts = await handler(makeEvent('POST', { action: 'loginAccounts' }, sessionCookie))
     expect(JSON.parse(preservedAccounts.body).result).toHaveLength(1)
 

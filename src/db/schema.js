@@ -6,6 +6,7 @@ CREATE TABLE IF NOT EXISTS user (
   no_hp TEXT,
   wilayah_id INTEGER REFERENCES wilayah(id) ON DELETE SET NULL,
   role TEXT NOT NULL DEFAULT 'support' CHECK(role IN ('admin','support')),
+  jenis_support TEXT NOT NULL DEFAULT 'dispatcher' CHECK(jenis_support IN ('dispatcher','resolver')),
   aktif INTEGER NOT NULL DEFAULT 1,
   created_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
 );
@@ -43,9 +44,20 @@ CREATE TABLE IF NOT EXISTS nama_support_jaga (
   bobot INTEGER NOT NULL,
   created_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
 );
+CREATE TABLE IF NOT EXISTS jadwal_jaga_v2 (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  batch_id TEXT NOT NULL,
+  tanggal TEXT NOT NULL,
+  rumah_sakit_id INTEGER NOT NULL REFERENCES rumah_sakit(id) ON DELETE CASCADE,
+  dispatcher_id INTEGER NOT NULL REFERENCES user(id) ON DELETE CASCADE,
+  resolver_id INTEGER NOT NULL REFERENCES user(id) ON DELETE CASCADE,
+  shift_id INTEGER REFERENCES shift(id) ON DELETE SET NULL,
+  created_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+);
 CREATE INDEX IF NOT EXISTS idx_jaga_tanggal ON nama_support_jaga(tanggal);
 CREATE INDEX IF NOT EXISTS idx_jaga_user ON nama_support_jaga(user_id);
 CREATE INDEX IF NOT EXISTS idx_jaga_rs ON nama_support_jaga(rumah_sakit_id);
+CREATE INDEX IF NOT EXISTS idx_jaga_v2_tanggal ON jadwal_jaga_v2(tanggal);
 `
 
 export function migrate(db) {
@@ -61,6 +73,10 @@ export function migrate(db) {
   if (!userCols.includes('wilayah_id')) {
     db.run('ALTER TABLE user ADD COLUMN wilayah_id INTEGER REFERENCES wilayah(id) ON DELETE SET NULL')
   }
+  if (!userCols.includes('jenis_support')) {
+    db.run("ALTER TABLE user ADD COLUMN jenis_support TEXT NOT NULL DEFAULT 'dispatcher' CHECK(jenis_support IN ('dispatcher','resolver'))")
+  }
+  db.run("UPDATE user SET role='support', jenis_support='dispatcher'")
 }
 
 export function seedIfEmpty(db) {

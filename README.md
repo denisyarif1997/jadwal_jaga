@@ -17,7 +17,9 @@ Tambahkan environment variables berikut di **Site configuration → Environment 
 
 Jangan masukkan auth token atau password ke source code, file frontend, atau chat. Setelah environment variables disimpan, deploy ulang situs. Tabel Turso dibuat otomatis saat API pertama kali dipakai; database kosong akan diisi data contoh seperti versi aplikasi sebelumnya.
 
-Login admin awal tetap memakai `ADMIN_USERNAME` dan `ADMIN_PASSWORD`. Setelah masuk, buka menu **Manajemen User** untuk membuat akun login tambahan serta mengelola master jabatan. Semua akun aktif memiliki akses penuh ke aplikasi. Password akun disimpan sebagai hash scrypt, bukan teks biasa. Menu **User Support** tetap mengelola daftar support yang dipakai untuk penjadwalan dan terpisah dari akun login. Cookie sesi bersifat HttpOnly, Secure, dan SameSite.
+Login admin awal tetap memakai `ADMIN_USERNAME` dan `ADMIN_PASSWORD`. Setelah masuk, buka menu **Manajemen User** untuk membuat akun login tambahan serta mengelola master jabatan. Semua akun aktif memiliki akses penuh ke aplikasi. Password akun disimpan sebagai hash scrypt, bukan teks biasa. Menu **User Support** mengelola daftar petugas tanpa pembagian role. Pada Kocok Jaga V2, setiap nama dapat dipilih sebagai Dispatcher atau Resolver, tetapi tidak dapat dipilih untuk keduanya sekaligus.
+
+Menu **Kocok Jaga V2** membuat pasangan Dispatcher dan Resolver secara terpisah untuk setiap rumah sakit, dibatasi oleh wilayah petugas. Jadwal V2 disimpan terpisah dari jadwal lama dan dapat disalin ke WhatsApp. Penggantian jadwal V2 pada tanggal yang sama tidak mengubah jadwal versi lama. Cookie sesi bersifat HttpOnly, Secure, dan SameSite.
 
 ## Memindahkan data dari versi lama
 

@@ -43,6 +43,7 @@ const schema = [
     no_hp TEXT,
     wilayah_id INTEGER REFERENCES wilayah(id) ON DELETE SET NULL,
     role TEXT NOT NULL DEFAULT 'support' CHECK(role IN ('admin','support')),
+    jenis_support TEXT NOT NULL DEFAULT 'dispatcher' CHECK(jenis_support IN ('dispatcher','resolver')),
     aktif INTEGER NOT NULL DEFAULT 1,
     created_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
   )`,
@@ -65,6 +66,16 @@ const schema = [
     bobot INTEGER NOT NULL,
     created_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
   )`,
+  `CREATE TABLE IF NOT EXISTS jadwal_jaga_v2 (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    batch_id TEXT NOT NULL,
+    tanggal TEXT NOT NULL,
+    rumah_sakit_id INTEGER NOT NULL REFERENCES rumah_sakit(id) ON DELETE CASCADE,
+    dispatcher_id INTEGER NOT NULL REFERENCES user(id) ON DELETE CASCADE,
+    resolver_id INTEGER NOT NULL REFERENCES user(id) ON DELETE CASCADE,
+    shift_id INTEGER REFERENCES shift(id) ON DELETE SET NULL,
+    created_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+  )`,
   `CREATE TABLE IF NOT EXISTS bookmark (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     nama TEXT NOT NULL,
@@ -84,6 +95,7 @@ const schema = [
   'CREATE INDEX IF NOT EXISTS idx_jaga_tanggal ON nama_support_jaga(tanggal)',
   'CREATE INDEX IF NOT EXISTS idx_jaga_user ON nama_support_jaga(user_id)',
   'CREATE INDEX IF NOT EXISTS idx_jaga_rs ON nama_support_jaga(rumah_sakit_id)',
+  'CREATE INDEX IF NOT EXISTS idx_jaga_v2_tanggal ON jadwal_jaga_v2(tanggal)',
   'CREATE INDEX IF NOT EXISTS idx_log_created ON log_aktivitas(created_at DESC, id DESC)',
 ]
 
@@ -217,10 +229,15 @@ async function initialize() {
     initialized = (async () => {
       const client = getDb()
       await client.batch(schema, 'write')
-        const jagaColumns = (await execute("PRAGMA table_info(nama_support_jaga)")).map((row) => row.name)
-        if (!jagaColumns.includes('shift_id')) {
-          await execute('ALTER TABLE nama_support_jaga ADD COLUMN shift_id INTEGER REFERENCES shift(id) ON DELETE SET NULL')
-        }
+      const userColumns = (await execute('PRAGMA table_info(user)')).map((row) => row.name)
+      if (!userColumns.includes('jenis_support')) {
+        await execute("ALTER TABLE user ADD COLUMN jenis_support TEXT NOT NULL DEFAULT 'dispatcher' CHECK(jenis_support IN ('dispatcher','resolver'))")
+      }
+      await execute("UPDATE user SET role='support',jenis_support='dispatcher' WHERE role!='support' OR jenis_support!='dispatcher'")
+      const jagaColumns = (await execute("PRAGMA table_info(nama_support_jaga)")).map((row) => row.name)
+      if (!jagaColumns.includes('shift_id')) {
+        await execute('ALTER TABLE nama_support_jaga ADD COLUMN shift_id INTEGER REFERENCES shift(id) ON DELETE SET NULL')
+      }
       await transaction(async (tx) => {
         const count = async (table) => Number((await execute(
           `SELECT COUNT(*) AS count FROM ${table}`,
@@ -274,7 +291,9 @@ async function initialize() {
 }
 
 async function listUsers() {
-  return execute(`SELECT u.*, w.nama AS wilayah_nama FROM user u
+  return execute(`SELECT u.id,u.nama,u.no_hp,u.wilayah_id,u.aktif,u.created_at,
+      'support' AS role,
+      w.nama AS wilayah_nama FROM user u
     LEFT JOIN wilayah w ON w.id=u.wilayah_id ORDER BY u.nama`)
 }
 
@@ -505,6 +524,60 @@ async function saveBatch(batchId, tanggal, hasil) {
   return { saved: hasil.length }
 }
 
+async function saveBatchV2(batchId, tanggal, hasil) {
+  if (!batchId || !tanggal || !Array.isArray(hasil) || !hasil.length) {
+    throw badRequest('Data hasil Kocok Jaga V2 tidak valid')
+  }
+  const dispatcherIds = new Set()
+  const resolverIds = new Set()
+  const hospitalIds = new Set()
+  for (const item of hasil) {
+    if (!item || typeof item !== 'object'
+      || ![item.rumah_sakit_id, item.dispatcher_id, item.resolver_id].every((id) => Number.isInteger(id) && id > 0)) {
+      throw badRequest('Data Dispatcher, Resolver, atau rumah sakit tidak valid')
+    }
+    if (item.dispatcher_id === item.resolver_id) {
+      throw badRequest('Satu user tidak dapat menjadi Dispatcher dan Resolver sekaligus')
+    }
+    if (hospitalIds.has(item.rumah_sakit_id)) {
+      throw badRequest('Rumah sakit muncul lebih dari sekali dalam hasil V2')
+    }
+    hospitalIds.add(item.rumah_sakit_id)
+    dispatcherIds.add(item.dispatcher_id)
+    resolverIds.add(item.resolver_id)
+  }
+  if ([...resolverIds].some((id) => dispatcherIds.has(id))) {
+    throw badRequest('Satu user tidak dapat menjadi Dispatcher dan Resolver sekaligus')
+  }
+  const userIds = [...new Set([...dispatcherIds, ...resolverIds])]
+  const users = await execute(
+    `SELECT id,aktif FROM user WHERE id IN (${userIds.map(() => '?').join(',')})`,
+    userIds,
+  )
+  if (users.length !== userIds.length || users.some((user) => user.aktif !== 1)) {
+    throw badRequest('Semua Dispatcher dan Resolver harus merupakan user aktif')
+  }
+  await transaction(async (tx) => {
+    await tx.execute({ sql: 'DELETE FROM jadwal_jaga_v2 WHERE tanggal=?', args: [tanggal] })
+    for (const item of hasil) {
+      await tx.execute({
+        sql: `INSERT INTO jadwal_jaga_v2
+          (batch_id,tanggal,rumah_sakit_id,dispatcher_id,resolver_id,shift_id)
+          VALUES(?,?,?,?,?,?)`,
+        args: [
+          batchId,
+          tanggal,
+          item.rumah_sakit_id,
+          item.dispatcher_id,
+          item.resolver_id,
+          item.shift_id || null,
+        ],
+      })
+    }
+  })
+  return { saved: hasil.length }
+}
+
 async function updateJagaUser(input) {
   const id = Number(input.id)
   const userId = Number(input.userId)
@@ -655,6 +728,8 @@ function buildActivityEntry(action, input, result) {
       return { kategori: 'Bookmark', aksi: 'Hapus bookmark', detail: `ID #${input.id}` }
     case 'saveBatch':
       return { kategori: 'Jadwal', aksi: 'Simpan jadwal', detail: `Tanggal ${input.tanggal} (${result?.saved ?? 0} RS)` }
+    case 'saveBatchV2':
+      return { kategori: 'Jadwal V2', aksi: 'Simpan jadwal Dispatcher/Resolver', detail: `Tanggal ${input.tanggal} (${result?.saved ?? 0} RS)` }
     case 'updateJagaUser':
       return { kategori: 'Jadwal', aksi: 'Ubah PIC jaga', detail: `Jadwal #${input.id} → support #${input.userId}` }
     case 'swapJagaUsers':
@@ -704,10 +779,10 @@ async function listActivityLogs(filters = {}) {
 
 async function backupExport() {
   const tables = {}
-  for (const table of ['jabatan', 'akun_login', 'wilayah', 'shift', 'user', 'rumah_sakit', 'nama_support_jaga', 'bookmark', 'log_aktivitas']) {
+  for (const table of ['jabatan', 'akun_login', 'wilayah', 'shift', 'user', 'rumah_sakit', 'nama_support_jaga', 'jadwal_jaga_v2', 'bookmark', 'log_aktivitas']) {
     tables[table] = await execute(`SELECT * FROM ${table} ORDER BY id`)
   }
-  return { version: 2, tables }
+  return { version: 3, tables }
 }
 
 async function backupImport(data) {
@@ -715,19 +790,20 @@ async function backupImport(data) {
   const hasCoreTables = coreTables.every((table) => Array.isArray(data?.tables?.[table]))
   const isVersion1 = data?.version === 1
   const isVersion2 = data?.version === 2
+  const isVersion3 = data?.version === 3 && Array.isArray(data?.tables?.jadwal_jaga_v2)
   const hasAccountTables = Array.isArray(data?.tables?.jabatan) && Array.isArray(data?.tables?.akun_login)
-  if ((!isVersion1 && !isVersion2) || !hasCoreTables || (isVersion2 && !hasAccountTables)) {
+  if ((!isVersion1 && !isVersion2 && !isVersion3) || !hasCoreTables || ((isVersion2 || isVersion3) && !hasAccountTables)) {
     throw new Error('File backup deni-workspace tidak valid')
   }
   await transaction(async (tx) => {
-    for (const table of ['nama_support_jaga', 'rumah_sakit', 'user', 'wilayah', 'shift']) {
+    for (const table of ['jadwal_jaga_v2', 'nama_support_jaga', 'rumah_sakit', 'user', 'wilayah', 'shift']) {
       await tx.execute({ sql: `DELETE FROM ${table}` })
     }
-    if (isVersion2) {
+    if (isVersion2 || isVersion3) {
       await tx.execute({ sql: 'DELETE FROM akun_login' })
       await tx.execute({ sql: 'DELETE FROM jabatan' })
     }
-    if (isVersion2) {
+    if (isVersion2 || isVersion3) {
       for (const row of data.tables.jabatan) {
         await tx.execute({
           sql: 'INSERT INTO jabatan(id,nama,created_at) VALUES(?,?,?)',
@@ -766,8 +842,8 @@ async function backupImport(data) {
     }
     for (const row of data.tables.user) {
       await tx.execute({
-        sql: 'INSERT INTO user(id,nama,no_hp,wilayah_id,role,aktif,created_at) VALUES(?,?,?,?,?,?,?)',
-        args: [row.id, row.nama, row.no_hp, row.wilayah_id, row.role, row.aktif, row.created_at],
+        sql: 'INSERT INTO user(id,nama,no_hp,wilayah_id,role,jenis_support,aktif,created_at) VALUES(?,?,?,?,?,?,?,?)',
+        args: [row.id, row.nama, row.no_hp, row.wilayah_id, 'support', 'dispatcher', row.aktif, row.created_at],
       })
     }
     for (const row of data.tables.rumah_sakit) {
@@ -775,6 +851,16 @@ async function backupImport(data) {
         sql: 'INSERT INTO rumah_sakit(id,nama,iprs,tingkat_keramaian_grup,wilayah_id,aktif,created_at) VALUES(?,?,?,?,?,?,?)',
         args: [row.id, row.nama, row.iprs, row.tingkat_keramaian_grup, row.wilayah_id, row.aktif, row.created_at],
       })
+    }
+    if (isVersion3) {
+      for (const row of data.tables.jadwal_jaga_v2) {
+        await tx.execute({
+          sql: `INSERT INTO jadwal_jaga_v2
+            (id,batch_id,tanggal,rumah_sakit_id,dispatcher_id,resolver_id,shift_id,created_at)
+            VALUES(?,?,?,?,?,?,?,?)`,
+          args: [row.id, row.batch_id, row.tanggal, row.rumah_sakit_id, row.dispatcher_id, row.resolver_id, row.shift_id, row.created_at],
+        })
+      }
     }
     for (const row of data.tables.nama_support_jaga) {
       await tx.execute({
@@ -806,10 +892,10 @@ async function backupImport(data) {
 
 async function resetData() {
   await transaction(async (tx) => {
-    for (const table of ['nama_support_jaga', 'rumah_sakit', 'user', 'wilayah', 'shift']) {
+    for (const table of ['jadwal_jaga_v2', 'nama_support_jaga', 'rumah_sakit', 'user', 'wilayah', 'shift']) {
       await tx.execute({ sql: `DELETE FROM ${table}` })
     }
-    await tx.execute({ sql: "DELETE FROM sqlite_sequence WHERE name IN ('nama_support_jaga','rumah_sakit','user','wilayah','shift')" })
+    await tx.execute({ sql: "DELETE FROM sqlite_sequence WHERE name IN ('jadwal_jaga_v2','nama_support_jaga','rumah_sakit','user','wilayah','shift')" })
     for (const nama of ['Wilayah 1', 'Wilayah 2', 'Wilayah 3', 'Wilayah 4']) {
       await tx.execute({ sql: 'INSERT INTO wilayah(nama,aktif) VALUES(?,1)', args: [nama] })
     }
@@ -850,14 +936,16 @@ async function dispatch(action, input) {
     case 'addJabatan': return addJabatan(input)
     case 'updateJabatan': return updateJabatan(input)
     case 'deleteJabatan': return deleteJabatan(input.id)
-    case 'addUser':
-      await execute('INSERT INTO user(nama,no_hp,wilayah_id,role,aktif) VALUES(?,?,?,?,?)',
-        [input.nama, input.noHp, input.wilayahId || null, input.role, input.aktif])
+    case 'addUser': {
+      await execute('INSERT INTO user(nama,no_hp,wilayah_id,role,jenis_support,aktif) VALUES(?,?,?,?,?,?)',
+        [input.nama, input.noHp, input.wilayahId || null, 'support', 'dispatcher', input.aktif])
       return { saved: true }
-    case 'updateUser':
-      await execute('UPDATE user SET nama=?,no_hp=?,wilayah_id=?,role=?,aktif=? WHERE id=?',
-        [input.nama, input.noHp, input.wilayahId || null, input.role, input.aktif, input.id])
+    }
+    case 'updateUser': {
+      await execute('UPDATE user SET nama=?,no_hp=?,wilayah_id=?,role=?,jenis_support=?,aktif=? WHERE id=?',
+        [input.nama, input.noHp, input.wilayahId || null, 'support', 'dispatcher', input.aktif, input.id])
       return { saved: true }
+    }
     case 'deleteUser':
       await execute('DELETE FROM user WHERE id=?', [input.id])
       return { deleted: true }
@@ -904,16 +992,22 @@ async function dispatch(action, input) {
     case 'updateBookmark': return updateBookmark(input)
     case 'deleteBookmark': return deleteBookmark(input.id)
     case 'activeSupport':
-      return execute(`SELECT u.*, w.nama AS wilayah_nama FROM user u
+      return execute(`SELECT u.id,u.nama,u.no_hp,u.wilayah_id,'support' AS role,u.aktif,u.created_at,
+          w.nama AS wilayah_nama FROM user u
         LEFT JOIN wilayah w ON w.id=u.wilayah_id
-        WHERE u.role='support' AND u.aktif=1 ORDER BY u.nama`)
+        WHERE u.aktif=1 ORDER BY u.nama`)
     case 'historyWindow':
       return execute(`SELECT user_id,rumah_sakit_id,shift_id,bobot,tanggal FROM nama_support_jaga
         WHERE tanggal>=date('now','localtime',?) ORDER BY tanggal ASC,id ASC`,
       [`-${Math.max(1, Math.min(365, Number(input.days) || 30))} days`])
     case 'existingDate':
       return execute('SELECT * FROM nama_support_jaga WHERE tanggal=? LIMIT 1', [input.tanggal])
+    case 'existingDateV2':
+      return execute(`SELECT j.*,r.wilayah_id FROM jadwal_jaga_v2 j
+        JOIN rumah_sakit r ON r.id=j.rumah_sakit_id
+        WHERE j.tanggal=? ORDER BY r.wilayah_id,r.nama`, [input.tanggal])
     case 'saveBatch': return saveBatch(input.batchId, input.tanggal, input.hasil)
+    case 'saveBatchV2': return saveBatchV2(input.batchId, input.tanggal, input.hasil)
     case 'updateJagaUser': return updateJagaUser(input)
     case 'swapJagaUsers': return swapJagaUsers(input)
     case 'deleteBatch':

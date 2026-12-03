@@ -1,5 +1,14 @@
 import { describe, expect, it } from 'vitest'
-import { formatTanggalHari, teksWhatsApp, toBookmarkHref, toIprsHref } from './format'
+import { emojiKeramaian, formatTanggalHari, teksWhatsApp, toBookmarkHref, toIprsHref } from './format'
+
+describe('emojiKeramaian', () => {
+  it('uses the same traffic-level colors as the original shuffle page', () => {
+    expect(emojiKeramaian('merah')).toBe('🔴')
+    expect(emojiKeramaian('kuning')).toBe('🟡')
+    expect(emojiKeramaian('hijau')).toBe('🟢')
+    expect(emojiKeramaian('unknown')).toBe('⚪')
+  })
+})
 
 describe('teksWhatsApp', () => {
   it('copies only the hospital name, region, and support name for each assignment', () => {

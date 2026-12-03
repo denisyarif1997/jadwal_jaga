@@ -3,6 +3,7 @@ import { DbProvider } from './context/DbContext'
 import Layout from './components/Layout'
 import Dashboard from './pages/Dashboard'
 import Kocok from './pages/Kocok'
+import KocokV2 from './pages/KocokV2'
 import RumahSakit from './pages/RumahSakit'
 import Wilayah from './pages/Wilayah'
 import UserSupport from './pages/UserSupport'
@@ -22,6 +23,7 @@ export default function App() {
           <Route element={<Layout />}>
             <Route path="/" element={<Dashboard />} />
             <Route path="/kocok" element={<Kocok />} />
+            <Route path="/kocok-v2" element={<KocokV2 />} />
             <Route path="/rumah-sakit" element={<RumahSakit />} />
             <Route path="/wilayah" element={<Wilayah />} />
             <Route path="/shift" element={<Shift />} />

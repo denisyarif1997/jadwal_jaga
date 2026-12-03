@@ -19,6 +19,12 @@ export function formatTanggalHari(value) {
   }).format(date)
 }
 
+const EMOJI_KERAMAIAN = { merah: '🔴', kuning: '🟡', hijau: '🟢' }
+
+export function emojiKeramaian(value) {
+  return EMOJI_KERAMAIAN[String(value ?? '').trim().toLowerCase()] ?? '⚪'
+}
+
 export function formatWaktu(value) {
   if (!value) return '-'
   const normalized = value.includes('T') ? value : value.replace(' ', 'T')

@@ -34,6 +34,7 @@ function Icon({ name }) {
 const PAGES = [
   { to: '/', label: 'Dashboard', short: 'Beranda', icon: 'home', group: 'Menu utama', tab: true },
   { to: '/kocok', label: 'Kocok jaga', short: 'Kocok', icon: 'dice', group: 'Menu utama', tab: true },
+  { to: '/kocok-v2', label: 'Kocok jaga V2', icon: 'dice', group: 'Menu utama' },
   { to: '/rumah-sakit', label: 'Rumah sakit', icon: 'hospital', group: 'Data master' },
   { to: '/wilayah', label: 'Wilayah', icon: 'map', group: 'Data master' },
   { to: '/shift', label: 'Shift', icon: 'activity', group: 'Data master' },
