@@ -21,6 +21,8 @@ const ICONS = {
   panel: ['M3 5h18v14H3z', 'M9 5v14'],
   more: ['M5 12h.01', 'M12 12h.01', 'M19 12h.01'],
   report: ['M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z', 'M14 2v6h6', 'M8 13h8', 'M8 17h8', 'M8 9h2'],
+  moon: ['M20.9 13A9 9 0 0 1 11 3.1 9 9 0 1 0 20.9 13z'],
+  sun: ['M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8z', 'M12 2v2', 'M12 20v2', 'm4.93 4.93 1.42 1.42', 'm17.65 17.65 1.42 1.42', 'M2 12h2', 'M20 12h2', 'm6.35 17.65-1.42 1.42', 'm19.07 4.93-1.42 1.42'],
 }
 
 function Icon({ name }) {
@@ -117,6 +119,9 @@ export default function Layout() {
   const location = useLocation()
   const navigate = useNavigate()
   const [cacheWarning, setCacheWarning] = useState(null)
+  const [theme, setTheme] = useState(() => {
+    try { return localStorage.getItem('dw-theme') === 'dark' ? 'dark' : 'light' } catch { return 'light' }
+  })
 
   const [collapsed, setCollapsed] = useState(() => {
     try { return localStorage.getItem('dw-sidebar') === '1' } catch { return false }
@@ -124,6 +129,12 @@ export default function Layout() {
   const [sidebarHovered, setSidebarHovered] = useState(false)
   const [jumpOpen, setJumpOpen] = useState(false)
   const [sheetOpen, setSheetOpen] = useState(false)
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme
+    document.documentElement.style.colorScheme = theme
+    try { localStorage.setItem('dw-theme', theme) } catch { /* abaikan */ }
+  }, [theme])
 
   useEffect(() => {
     const showCacheWarning = (event) => setCacheWarning(event.detail || {})
@@ -176,7 +187,7 @@ export default function Layout() {
   const isCollapsed = collapsed && !sidebarHovered
 
   return (
-    <div className={`dw-app ${isCollapsed ? 'is-collapsed' : ''}`}>
+    <div className={`dw-app ${isCollapsed ? 'is-collapsed' : ''}`} data-theme={theme}>
       <aside
         className="dw-side"
         aria-label="Navigasi utama"
@@ -227,6 +238,16 @@ export default function Layout() {
             <Icon name="search" />
             <span>Pindah ke halaman…</span>
             <kbd>Ctrl K</kbd>
+          </button>
+          <button
+            className="dw-btn dw-theme-toggle"
+            type="button"
+            onClick={() => setTheme((currentTheme) => currentTheme === 'dark' ? 'light' : 'dark')}
+            aria-label={theme === 'dark' ? 'Aktifkan mode terang' : 'Aktifkan mode gelap'}
+            aria-pressed={theme === 'dark'}
+            title={theme === 'dark' ? 'Mode terang' : 'Mode gelap'}
+          >
+            <Icon name={theme === 'dark' ? 'sun' : 'moon'} />
           </button>
           <DutyClock />
           <button className="dw-btn" type="button" onClick={signOut} aria-label="Keluar" title="Keluar">

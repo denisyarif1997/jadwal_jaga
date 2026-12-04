@@ -94,7 +94,7 @@ export default function ManajemenUser() {
     <div>
       <h1 className="page-title">Manajemen User</h1>
       <p className="mt-2 text-sm text-body">
-        Semua akun aktif memiliki akses penuh ke aplikasi. Password disimpan dalam bentuk hash.
+        {/* Semua akun aktif memiliki akses penuh ke aplikasi. Password disimpan dalam bentuk hash. */}
       </p>
 
       <section className="card mt-5">

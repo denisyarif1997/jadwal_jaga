@@ -228,7 +228,7 @@ export default function RumahSakit() {
           <button type="button" className="btn-secondary col-span-2 w-full px-3 sm:col-span-1 sm:w-auto sm:px-5" onClick={exportCsv}>⬇ Export CSV</button>
         </div>
       </div>
-      <p className="mt-2 text-sm text-slate-500">Template berisi kolom Nama, IPRS, Keramaian (hijau/kuning/merah), Wilayah, Aktif (Aktif/Nonaktif), dan satu baris contoh. Hapus atau ganti baris contoh sebelum import.</p>
+      {/* <p className="mt-2 text-sm text-slate-500">Template berisi kolom Nama, IPRS, Keramaian (hijau/kuning/merah), Wilayah, Aktif (Aktif/Nonaktif), dan satu baris contoh. Hapus atau ganti baris contoh sebelum import.</p> */}
       <form className="card rs-form mt-5 grid gap-3 md:grid-cols-4" onSubmit={submit}>
         <label><span className="label">Nama RS</span><input className="input" value={form.nama} onChange={(e) => setForm({ ...form, nama: e.target.value })}/></label>
         <label><span className="label">Kode IPRS</span><input className="input" value={form.iprs} onChange={(e) => setForm({ ...form, iprs: e.target.value })}/></label>

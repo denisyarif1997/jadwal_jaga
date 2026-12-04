@@ -94,6 +94,37 @@
   font-synthesis: none;
 }
 
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --green-dark: #d9e7e4;
+  --green-primary: #66c8ad;
+  --green-primary-hover: #4aa98e;
+  --green-soft: #1e3834;
+  --teal-soft: #1a302f;
+  --text-body: #b4c5c2;
+  --bg: #111a19;
+  --card: #192523;
+  --border: #30413e;
+  --ring: rgba(102, 200, 173, 0.2);
+  --text-heading: #e4efed;
+  --text-muted: #8da09c;
+  --border-light: #2a3936;
+  --primary-100: #1e3834;
+  --primary-500: #66c8ad;
+  --primary-600: #4aa98e;
+  --primary-700: #315f53;
+  --secondary-100: #1d3448;
+  --secondary-500: #60a5fa;
+  --secondary-600: #3b82f6;
+  --color-bg-body: #111a19;
+  --color-bg-card: #192523;
+  --color-border: #30413e;
+  --color-border-light: #2a3936;
+  --color-text-heading: #e4efed;
+  --color-text-body: #b4c5c2;
+  --color-text-muted: #8da09c;
+}
+
 * { box-sizing: border-box; }
 body {
   margin: 0;
@@ -277,6 +308,62 @@ table select { display: inline-block; width: auto; }
 .bg-slate-100 { background-color: var(--green-soft); }
 .text-slate-900 { color: var(--green-dark); }
 .text-slate-600, .text-slate-500, .text-slate-400 { color: var(--text-body); }
+
+:root[data-theme="dark"] .dw-app .bg-white,
+:root[data-theme="dark"] .dw-app .table-page-button,
+:root[data-theme="dark"] .dw-app .btn-erp-secondary,
+:root[data-theme="dark"] .dw-app .btn-erp-icon,
+:root[data-theme="dark"] .dw-app .user-profile,
+:root[data-theme="dark"] .dw-app .notification-btn,
+:root[data-theme="dark"] .dw-app .mobile-brand {
+  background-color: var(--card);
+}
+:root[data-theme="dark"] .dw-app .bg-slate-50,
+:root[data-theme="dark"] .dw-app [class~="bg-slate-50/70"],
+:root[data-theme="dark"] .dw-app [class~="bg-emerald-50/60"],
+:root[data-theme="dark"] .dw-app .table th,
+:root[data-theme="dark"] .dw-app .erp-table th,
+:root[data-theme="dark"] .dw-app .dashboard-progress-track,
+:root[data-theme="dark"] .dw-app .topbar-search input {
+  background-color: var(--bg);
+}
+:root[data-theme="dark"] .dw-app .bg-slate-100,
+:root[data-theme="dark"] .dw-app .table tbody tr:hover,
+:root[data-theme="dark"] .dw-app .erp-table tbody tr:hover,
+:root[data-theme="dark"] .dw-app .nav-item:hover,
+:root[data-theme="dark"] .dw-app .action-card:hover,
+:root[data-theme="dark"] .dw-app .action-icon {
+  background-color: var(--green-soft);
+}
+:root[data-theme="dark"] .dw-app .text-slate-900,
+:root[data-theme="dark"] .dw-app .text-slate-800,
+:root[data-theme="dark"] .dw-app .text-slate-700,
+:root[data-theme="dark"] .dw-app .text-slate-600,
+:root[data-theme="dark"] .dw-app .text-slate-500,
+:root[data-theme="dark"] .dw-app .text-slate-400 {
+  color: var(--text-body);
+}
+:root[data-theme="dark"] .dw-app .erp-card-header-green,
+:root[data-theme="dark"] .dw-app .erp-card-header-blue,
+:root[data-theme="dark"] .dw-app .erp-card-header-indigo,
+:root[data-theme="dark"] .dw-app .erp-card-header-purple,
+:root[data-theme="dark"] .dw-app .erp-card-header-amber,
+:root[data-theme="dark"] .dw-app .erp-card-header-red {
+  background: var(--green-soft);
+  border-bottom-color: var(--border);
+}
+:root[data-theme="dark"] .dw-app .dashboard-stat-icon.green,
+:root[data-theme="dark"] .dw-app .dashboard-stat-icon.blue,
+:root[data-theme="dark"] .dw-app .dashboard-stat-icon.amber,
+:root[data-theme="dark"] .dw-app .dashboard-stat-icon.purple {
+  background: var(--green-soft);
+  color: var(--green-primary);
+}
+:root[data-theme="dark"] .dw-app .topbar-search input:focus,
+:root[data-theme="dark"] .dw-app .table-page-button {
+  background-color: var(--card);
+}
+:root[data-theme="dark"] .dw-app .notification-badge { box-shadow: 0 0 0 2px var(--card); }
 
 @media (min-width: 768px) {
   .mobile-brand { display: none; }
