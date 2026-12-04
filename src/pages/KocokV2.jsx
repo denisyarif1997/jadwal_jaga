@@ -18,6 +18,9 @@ export default function KocokV2() {
   const [loading, setLoading] = useState(true)
   const [loadingSaved, setLoadingSaved] = useState(true)
   const [saving, setSaving] = useState(false)
+  const [scheduleSaved, setScheduleSaved] = useState(false)
+  const [sharing, setSharing] = useState(false)
+  const [shareUrl, setShareUrl] = useState('')
   const [confirmOpen, setConfirmOpen] = useState(false)
   const [toast, setToast] = useState('')
   const toastTimer = useRef(null)
@@ -66,15 +69,20 @@ export default function KocokV2() {
   useEffect(() => {
     if (loading) return undefined
     let alive = true
-    repo.existingDateV2(tanggal)
+    repo.existingDateV2(tanggal, selectedShiftId || undefined)
       .then((rows) => {
         if (!alive) return
         if (!rows.length) {
           setHasil(null)
+          setScheduleSaved(false)
           return
         }
-        setSelectedShiftId(String(rows[0].shift_id || ''))
-        setHasil(rows.map((row) => ({
+        const scheduleRows = selectedShiftId
+          ? rows
+          : rows.filter((row) => row.shift_id === rows[0].shift_id)
+        setScheduleSaved(true)
+        if (!selectedShiftId) setSelectedShiftId(String(scheduleRows[0].shift_id || ''))
+        setHasil(scheduleRows.map((row) => ({
           rumah_sakit_id: row.rumah_sakit_id,
           wilayah_id: row.wilayah_id,
           shift_id: row.shift_id,
@@ -83,17 +91,22 @@ export default function KocokV2() {
         })))
       })
       .catch((error) => {
-        if (alive) notify(error.message)
+        if (alive) {
+          setScheduleSaved(false)
+          notify(error.message)
+        }
       })
       .finally(() => {
         if (alive) setLoadingSaved(false)
       })
     return () => { alive = false }
-  }, [loading, notify, tanggal])
+  }, [loading, notify, selectedShiftId, tanggal])
 
   const assignRole = (userId, role) => {
     setAssignedRoles((current) => ({ ...current, [userId]: role }))
     setHasil(null)
+    setScheduleSaved(false)
+    setShareUrl('')
   }
 
   const runShuffle = (wilayahId = null) => {
@@ -155,12 +168,16 @@ export default function KocokV2() {
     if (!newResults.length) return notify('Tidak ada rumah sakit pada wilayah yang memiliki petugas aktif')
     if (wilayahId === null) {
       setHasil(newResults)
+      setScheduleSaved(false)
+      setShareUrl('')
       notify('Pengocokan semua wilayah selesai')
     } else {
       setHasil((current) => [
         ...(current ?? []).filter((item) => item.wilayah_id !== wilayahId),
         ...newResults,
       ])
+      setScheduleSaved(false)
+      setShareUrl('')
       notify(`Pengocokan wilayah ${targetWilayah[0].nama} selesai`)
     }
   }
@@ -172,6 +189,8 @@ export default function KocokV2() {
       await repo.saveBatchV2(crypto.randomUUID(), tanggal, hasil)
       refresh()
       setConfirmOpen(false)
+      setScheduleSaved(true)
+      setShareUrl('')
       notify('Jadwal Kocok Jaga V2 berhasil disimpan')
     } catch (error) {
       notify(error.message)
@@ -183,10 +202,40 @@ export default function KocokV2() {
   const save = async () => {
     if (!hasil || saving) return
     try {
-      if ((await repo.existingDateV2(tanggal)).length) setConfirmOpen(true)
+      if ((await repo.existingDateV2(tanggal, Number(selectedShiftId))).length) setConfirmOpen(true)
       else await executeSave()
     } catch (error) {
       notify(error.message)
+    }
+  }
+
+  const shareSchedule = async () => {
+    if (!scheduleSaved) return notify('Simpan jadwal terlebih dahulu sebelum membagikannya')
+    if (shareUrl) {
+      try {
+        await navigator.clipboard.writeText(shareUrl)
+        notify('Link jadwal berhasil disalin')
+      } catch {
+        notify('Link tersedia di kolom bawah tombol untuk disalin manual')
+      }
+      return
+    }
+
+    setSharing(true)
+    try {
+      const { token } = await repo.createScheduleShare('v2', tanggal, Number(selectedShiftId))
+      const url = `${window.location.origin}${window.location.pathname}#/bagikan/${token}`
+      setShareUrl(url)
+      try {
+        await navigator.clipboard.writeText(url)
+        notify('Link jadwal berhasil dibuat dan disalin')
+      } catch {
+        notify('Link dibuat. Salin dari kolom yang tersedia.')
+      }
+    } catch (error) {
+      notify(error.message)
+    } finally {
+      setSharing(false)
     }
   }
 
@@ -250,11 +299,23 @@ export default function KocokV2() {
       <section className="card mb-5 grid gap-5 md:grid-cols-2">
         <label>
           <span className="label">Tanggal jaga</span>
-          <input className="input" type="date" value={tanggal} onChange={(event) => { setLoadingSaved(true); setTanggal(event.target.value); setHasil(null) }} />
+          <input className="input" type="date" value={tanggal} onChange={(event) => {
+            setLoadingSaved(true)
+            setTanggal(event.target.value)
+            setHasil(null)
+            setScheduleSaved(false)
+            setShareUrl('')
+          }} />
         </label>
         <label>
           <span className="label">Shift jaga</span>
-          <select className="input" value={selectedShiftId} onChange={(event) => { setSelectedShiftId(event.target.value); setHasil(null) }}>
+          <select className="input" value={selectedShiftId} onChange={(event) => {
+            setLoadingSaved(true)
+            setSelectedShiftId(event.target.value)
+            setHasil(null)
+            setScheduleSaved(false)
+            setShareUrl('')
+          }}>
             <option value="">Pilih shift</option>
             {activeShifts.map((shift) => (
               <option key={shift.id} value={shift.id}>
@@ -331,8 +392,16 @@ export default function KocokV2() {
             <button className="btn-primary" onClick={save} disabled={saving || loadingSaved}>
               {saving ? 'Menyimpan...' : 'Simpan Hasil'}
             </button>
+            {scheduleSaved && (
+              <button className="btn-secondary" type="button" onClick={shareSchedule} disabled={sharing || saving}>
+                {sharing ? 'Membuat link...' : shareUrl ? 'Salin Link' : 'Bagikan Link'}
+              </button>
+            )}
             <button className="btn-secondary" onClick={copyText} disabled={saving}>Salin untuk WhatsApp</button>
           </div>
+          {scheduleSaved && shareUrl && (
+            <input className="input mt-2 w-full" aria-label="Link jadwal untuk dibagikan" readOnly value={shareUrl} onFocus={(event) => event.target.select()} />
+          )}
         </section>
       )}
 
@@ -347,7 +416,7 @@ export default function KocokV2() {
       <ConfirmDialog
         open={confirmOpen}
         title="Timpa hasil Kocok Jaga V2?"
-        message={`Tanggal ${tanggal} sudah memiliki hasil V2. Menyimpan akan mengganti jadwal V2 untuk tanggal tersebut; jadwal Kocok Jaga lama tidak berubah.`}
+        message={`Tanggal ${tanggal}, shift ${shiftMap.get(Number(selectedShiftId))?.nama || '-'} sudah memiliki jadwal V2. Menyimpan akan mengganti jadwal pada shift ini saja; jadwal shift lain dan Kocok Jaga V1 tidak berubah.`}
         confirmText="Ya, timpa"
         destructive
         onConfirm={executeSave}

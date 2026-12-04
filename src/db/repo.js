@@ -22,12 +22,17 @@ export const repo = {
 
   historyWindow: (days) =>
     cachedCallApi('historyWindow', { days }, { ttlMs: TTL_DYNAMIC }),
-  existingDate: (tanggal) =>
-    cachedCallApi('existingDate', { tanggal }, { ttlMs: TTL_DYNAMIC }),
+  existingDate: (tanggal, shiftId) =>
+    cachedCallApi('existingDate', {
+      tanggal,
+      ...(shiftId === undefined ? {} : { shiftId: Number(shiftId) }),
+    }, { ttlMs: TTL_DYNAMIC }),
   history: (filters) =>
     cachedCallApi('history', { filters: filters || {} }, { ttlMs: TTL_DYNAMIC }),
   activityLogs: (filters = {}) =>
     cachedCallApi('activityLogs', filters, { ttlMs: TTL_DYNAMIC }),
+  activeScheduleShares: () =>
+    cachedCallApi('activeScheduleShares', {}, { skipCache: true }),
 
   // ---------- Tulis (invalidasi cache terkait) ----------
   addUser: (nama, noHp, wilayahId, aktif, loginAccountId) =>
@@ -88,12 +93,22 @@ export const repo = {
   updateKendalaRS: (kendala) => cachedCallApi('updateKendalaRS', kendala),
   deleteKendalaRS: (id) => cachedCallApi('deleteKendalaRS', { id }),
 
-  saveBatch: (batchId, tanggal, hasil) =>
-    cachedCallApi('saveBatch', { batchId, tanggal, hasil }),
-  existingDateV2: (tanggal) =>
-    cachedCallApi('existingDateV2', { tanggal }, { skipCache: true }),
+  saveBatch: (batchId, tanggal, hasil, shiftId) =>
+    cachedCallApi('saveBatch', {
+      batchId,
+      tanggal,
+      hasil,
+      ...(shiftId === undefined ? {} : { shiftId: Number(shiftId) }),
+    }),
+  existingDateV2: (tanggal, shiftId) =>
+    cachedCallApi('existingDateV2', {
+      tanggal,
+      ...(shiftId === undefined ? {} : { shiftId: Number(shiftId) }),
+    }, { skipCache: true }),
   saveBatchV2: (batchId, tanggal, hasil) =>
     cachedCallApi('saveBatchV2', { batchId, tanggal, hasil }),
+  createScheduleShare: (version, tanggal, shiftId) =>
+    cachedCallApi('createScheduleShare', { version, tanggal, shiftId: Number(shiftId) }),
   updateJagaUser: (id, userId) =>
     cachedCallApi('updateJagaUser', { id, userId }),
   swapJagaUsers: (firstId, secondId) =>

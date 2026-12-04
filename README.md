@@ -19,9 +19,9 @@ Jangan masukkan auth token atau password ke source code, file frontend, atau cha
 
 Login admin awal tetap memakai `ADMIN_USERNAME` dan `ADMIN_PASSWORD`. Setelah masuk, buka menu **Manajemen User** untuk membuat akun login tambahan serta mengelola master jabatan. Semua akun aktif memiliki akses penuh ke aplikasi. Password akun disimpan sebagai hash scrypt, bukan teks biasa. Menu **User Support** mengelola daftar petugas tanpa pembagian role. Pada Kocok Jaga V2, setiap nama dapat dipilih sebagai Dispatcher atau Resolver, tetapi tidak dapat dipilih untuk keduanya sekaligus.
 
-Menu **Kocok Jaga V2** membuat pasangan Dispatcher dan Resolver secara terpisah untuk setiap rumah sakit, dibatasi oleh wilayah petugas. Jadwal V2 disimpan terpisah dari jadwal lama dan dapat disalin ke WhatsApp. Penggantian jadwal V2 pada tanggal yang sama tidak mengubah jadwal versi lama. Cookie sesi bersifat HttpOnly, Secure, dan SameSite.
+Menu **Kocok Jaga V2** membuat pasangan Dispatcher dan Resolver secara terpisah untuk setiap rumah sakit, dibatasi oleh wilayah petugas. Jadwal V2 disimpan terpisah dari jadwal lama dan dapat disalin ke WhatsApp. Penggantian jadwal V2 pada tanggal yang sama tidak mengubah jadwal versi lama. Setelah jadwal Kocok Jaga V1 atau V2 disimpan, pengguna dapat membuat tautan publik baca-saja untuk membagikan nama petugas, nama rumah sakit, IPRS, dan shift; tautan berlaku sampai pukul 23.59 WIB pada tanggal jadwal. Jadwal dan tautan disimpan terpisah berdasarkan versi, tanggal, dan shift; tautan baru hanya mencabut tautan untuk kombinasi yang sama. Dashboard menampilkan tautan yang masih aktif, dikelompokkan berdasarkan wilayah rumah sakit. Token tautan disimpan terenkripsi dan hanya ditampilkan kepada pengguna yang sudah login. Cookie sesi bersifat HttpOnly, Secure, dan SameSite.
 
-Menu **Kendala RS** menyimpan catatan operasional per rumah sakit, termasuk nomor ticket, status, prioritas, dan tanggal tindak lanjut. Catatan dibagikan di database bersama dan ikut dalam file backup.
+Menu **Kendala RS** menyimpan catatan operasional per rumah sakit, termasuk nomor ticket, prioritas (Backlog, Proses, atau Complete), status, tanggal tindak lanjut, nama pembuat, dan nama pengguna yang terakhir memperbarui catatan. Catatan dibagikan di database bersama dan ikut dalam file backup.
 
 ## Memindahkan data dari versi lama
 

@@ -169,9 +169,16 @@ export async function cachedCallApi(action, payload = {}, options = {}) {
     if (keys && keys.length) {
       await cacheDelMany(keys)
     }
-    // existingDate bergantung pada tanggal spesifik
+    // existingDate bergantung pada tanggal dan, bila ada, shift yang dipilih.
     if (action === 'saveBatch' && payload?.tanggal) {
-      await cacheDel(buildCacheKey('existingDate', { tanggal: payload.tanggal }))
+      const keys = [buildCacheKey('existingDate', { tanggal: payload.tanggal })]
+      if (payload.shiftId !== undefined) {
+        keys.push(buildCacheKey('existingDate', {
+          tanggal: payload.tanggal,
+          shiftId: payload.shiftId,
+        }))
+      }
+      await cacheDelMany(keys)
     }
   }
 

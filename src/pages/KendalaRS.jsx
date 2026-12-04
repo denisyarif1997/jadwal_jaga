@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import ConfirmDialog from '../components/ConfirmDialog'
 import { repo } from '../db/repo'
+import { formatWaktu } from '../lib/format'
 
 const EMPTY_FORM = {
   id: null,
@@ -9,7 +10,7 @@ const EMPTY_FORM = {
   judul: '',
   deskripsi: '',
   status: 'baru',
-  prioritas: 'sedang',
+  prioritas: 'proses',
   tanggal_tindak_lanjut: '',
   pinned: false,
 }
@@ -27,9 +28,25 @@ const STATUS_STYLES = {
 }
 
 const PRIORITY_STYLES = {
-  rendah: 'border-l-4 border-l-slate-300',
-  sedang: 'border-l-4 border-l-amber-400',
-  tinggi: 'border-l-4 border-l-red-500',
+  backlog: 'border-l-4 border-l-slate-300',
+  proses: 'border-l-4 border-l-amber-400',
+  complete: 'border-l-4 border-l-green-500',
+}
+
+const PRIORITY_LABELS = {
+  backlog: 'Backlog',
+  proses: 'Proses',
+  complete: 'Complete',
+}
+
+const LEGACY_PRIORITY_VALUES = {
+  rendah: 'backlog',
+  sedang: 'proses',
+  tinggi: 'complete',
+}
+
+function priorityValue(value) {
+  return LEGACY_PRIORITY_VALUES[value] || value
 }
 
 function dateKey(date = new Date()) {
@@ -47,14 +64,6 @@ function formatDate(value) {
     : new Intl.DateTimeFormat('id-ID', { dateStyle: 'medium' }).format(date)
 }
 
-function formatDateTime(value) {
-  if (!value) return ''
-  const date = new Date(value.replace(' ', 'T'))
-  return Number.isNaN(date.getTime())
-    ? value
-    : new Intl.DateTimeFormat('id-ID', { dateStyle: 'medium', timeStyle: 'short' }).format(date)
-}
-
 function formFromRow(row) {
   return {
     id: row.id,
@@ -63,7 +72,7 @@ function formFromRow(row) {
     judul: row.judul,
     deskripsi: row.deskripsi || '',
     status: row.status,
-    prioritas: row.prioritas,
+    prioritas: priorityValue(row.prioritas),
     tanggal_tindak_lanjut: row.tanggal_tindak_lanjut || '',
     pinned: Boolean(row.pinned),
   }
@@ -72,10 +81,13 @@ function formFromRow(row) {
 export default function KendalaRS() {
   const [rows, setRows] = useState([])
   const [hospitals, setHospitals] = useState([])
+  const [wilayahs, setWilayahs] = useState([])
   const [form, setForm] = useState(EMPTY_FORM)
+  const [hospitalQuery, setHospitalQuery] = useState('')
   const [search, setSearch] = useState('')
   const [statusFilter, setStatusFilter] = useState('')
   const [hospitalFilter, setHospitalFilter] = useState('')
+  const [wilayahFilter, setWilayahFilter] = useState('')
   const [error, setError] = useState('')
   const [loadError, setLoadError] = useState('')
   const [toast, setToast] = useState('')
@@ -88,9 +100,14 @@ export default function KendalaRS() {
   }
 
   const load = async () => {
-    const [notes, rsRows] = await Promise.all([repo.kendalaRS(), repo.rumahSakit()])
+    const [notes, rsRows, wilayahRows] = await Promise.all([
+      repo.kendalaRS(),
+      repo.rumahSakit(),
+      repo.wilayahAll(),
+    ])
     setRows(notes)
     setHospitals(rsRows)
+    setWilayahs(wilayahRows)
     setLoadError('')
   }
 
@@ -117,6 +134,7 @@ export default function KendalaRS() {
       if (isEdit) await repo.updateKendalaRS(payload)
       else await repo.addKendalaRS(payload)
       setForm(EMPTY_FORM)
+      setHospitalQuery('')
       await load()
       notify(isEdit ? 'Catatan kendala diperbarui' : 'Catatan kendala ditambahkan')
     } catch (cause) {
@@ -148,12 +166,17 @@ export default function KendalaRS() {
   }
 
   const query = search.trim().toLowerCase()
+  const filterHospitalQuery = hospitalFilter.trim().toLowerCase().replace(/[()]/g, '')
   const visible = rows.filter((row) => {
     const matchesSearch = !query
       || `${row.no_ticket} ${row.judul} ${row.deskripsi || ''} ${row.rs_nama} ${row.iprs}`.toLowerCase().includes(query)
     const matchesStatus = !statusFilter || row.status === statusFilter
-    const matchesHospital = !hospitalFilter || String(row.rumah_sakit_id) === hospitalFilter
-    return matchesSearch && matchesStatus && matchesHospital
+    const matchesHospital = !hospitalFilter
+      || `${row.rs_nama} ${row.iprs}`.toLowerCase().includes(filterHospitalQuery)
+    const hospital = hospitals.find((item) => String(item.id) === String(row.rumah_sakit_id))
+    const matchesWilayah = !wilayahFilter
+      || (wilayahFilter === 'none' ? !hospital?.wilayah_id : String(hospital?.wilayah_id ?? '') === wilayahFilter)
+    return matchesSearch && matchesStatus && matchesHospital && matchesWilayah
   })
   const openCount = rows.filter((row) => row.status !== 'selesai').length
   const dueCount = rows.filter((row) => (
@@ -183,12 +206,24 @@ export default function KendalaRS() {
       <form className="card grid gap-3 p-4 md:grid-cols-3" onSubmit={submit}>
         <label>
           <span className="label">Rumah sakit</span>
-          <select className="input" value={form.rumah_sakit_id} onChange={(event) => setForm({ ...form, rumah_sakit_id: event.target.value })}>
-            <option value="">Pilih rumah sakit...</option>
+          <input
+            className="input"
+            list="kendala-rs-form-hospitals"
+            value={hospitalQuery}
+            onChange={(event) => {
+              const value = event.target.value
+              const selected = hospitals.find((hospital) => `${hospital.nama} (${hospital.iprs})` === value)
+              setHospitalQuery(value)
+              setForm({ ...form, rumah_sakit_id: selected ? String(selected.id) : '' })
+            }}
+            placeholder="Ketik nama atau IPRS..."
+            aria-label="Pilih rumah sakit"
+          />
+          <datalist id="kendala-rs-form-hospitals">
             {hospitals.map((hospital) => (
-              <option key={hospital.id} value={hospital.id}>{hospital.nama} ({hospital.iprs})</option>
+              <option key={hospital.id} value={`${hospital.nama} (${hospital.iprs})`} />
             ))}
-          </select>
+          </datalist>
         </label>
         <label>
           <span className="label">No. ticket <span className="font-normal text-body">(opsional)</span></span>
@@ -209,9 +244,9 @@ export default function KendalaRS() {
         <label>
           <span className="label">Prioritas</span>
           <select className="input" value={form.prioritas} onChange={(event) => setForm({ ...form, prioritas: event.target.value })}>
-            <option value="rendah">Rendah</option>
-            <option value="sedang">Sedang</option>
-            <option value="tinggi">Tinggi</option>
+            <option value="backlog">Backlog</option>
+            <option value="proses">Proses</option>
+            <option value="complete">Complete</option>
           </select>
         </label>
         <label>
@@ -230,16 +265,32 @@ export default function KendalaRS() {
           <button className="btn-primary flex-1" type="submit" disabled={busy}>
             {busy ? 'Menyimpan...' : form.id ? 'Simpan perubahan' : 'Tambah catatan'}
           </button>
-          {form.id && <button className="btn-secondary" type="button" onClick={() => { setForm(EMPTY_FORM); setError('') }}>Batal</button>}
+          {form.id && <button className="btn-secondary" type="button" onClick={() => { setForm(EMPTY_FORM); setHospitalQuery(''); setError('') }}>Batal</button>}
         </div>
         {error && <p className="text-sm text-red-600 md:col-span-3" role="alert">{error}</p>}
       </form>
 
-      <div className="mt-5 grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
+      <div className="mt-5 grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
         <input className="input w-full" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Cari ticket, kendala, atau RS..." aria-label="Cari catatan kendala" />
-        <select className="input w-full" value={hospitalFilter} onChange={(event) => setHospitalFilter(event.target.value)} aria-label="Filter rumah sakit">
-          <option value="">Semua rumah sakit</option>
-          {hospitals.map((hospital) => <option key={hospital.id} value={hospital.id}>{hospital.nama}</option>)}
+        <div>
+          <input
+            className="input w-full"
+            list="kendala-rs-filter-hospitals"
+            value={hospitalFilter}
+            onChange={(event) => setHospitalFilter(event.target.value)}
+            placeholder="Semua rumah sakit"
+            aria-label="Filter rumah sakit"
+          />
+          <datalist id="kendala-rs-filter-hospitals">
+            {hospitals.map((hospital) => (
+              <option key={hospital.id} value={`${hospital.nama} (${hospital.iprs})`} />
+            ))}
+          </datalist>
+        </div>
+        <select className="input w-full" value={wilayahFilter} onChange={(event) => setWilayahFilter(event.target.value)} aria-label="Filter wilayah">
+          <option value="">Semua wilayah</option>
+          <option value="none">Tanpa wilayah</option>
+          {wilayahs.map((wilayah) => <option key={wilayah.id} value={String(wilayah.id)}>{wilayah.nama}</option>)}
         </select>
         <select className="input w-full" value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)} aria-label="Filter status">
           <option value="">Semua status</option>
@@ -253,11 +304,12 @@ export default function KendalaRS() {
       <div className="mt-4 grid gap-4 md:grid-cols-2 xl:grid-cols-3">
         {visible.map((row) => {
           const due = row.status !== 'selesai' && row.tanggal_tindak_lanjut && row.tanggal_tindak_lanjut <= dateKey()
+          const priority = priorityValue(row.prioritas)
           return (
-            <article key={row.id} className={`card flex flex-col p-4 ${PRIORITY_STYLES[row.prioritas] || PRIORITY_STYLES.sedang}`}>
+            <article key={row.id} className={`card flex flex-col p-4 ${PRIORITY_STYLES[priority] || PRIORITY_STYLES.proses}`}>
               <div className="flex flex-wrap items-center gap-2">
                 <span className={`rounded-full px-2.5 py-1 text-xs font-semibold ${STATUS_STYLES[row.status] || STATUS_STYLES.baru}`}>{STATUS_LABELS[row.status] || row.status}</span>
-                <span className="rounded-full bg-slate-100 px-2.5 py-1 text-xs font-semibold capitalize text-slate-700">Prioritas {row.prioritas}</span>
+                <span className="rounded-full bg-slate-100 px-2.5 py-1 text-xs font-semibold text-slate-700">Prioritas {PRIORITY_LABELS[priority] || priority}</span>
                 {row.pinned ? <span className="text-xs font-semibold text-primary-700">Dipin</span> : null}
               </div>
               <h2 className="mt-3 text-lg font-bold">{row.judul}</h2>
@@ -269,10 +321,16 @@ export default function KendalaRS() {
                   Tindak lanjut: {row.tanggal_tindak_lanjut ? formatDate(row.tanggal_tindak_lanjut) : 'Belum dijadwalkan'}
                   {due ? ' - perlu ditindaklanjuti' : ''}
                 </p>
-                <p className="mt-1">Diperbarui: {formatDateTime(row.updated_at)}</p>
+                <p className="mt-1">Dibuat oleh: {row.created_by_name || 'Tidak diketahui'} · {formatWaktu(row.created_at)}</p>
+                <p className="mt-1">Diperbarui oleh: {row.updated_by_name || 'Tidak diketahui'} · {formatWaktu(row.updated_at)}</p>
               </div>
               <div className="mt-4 flex flex-wrap items-center gap-x-3 gap-y-1">
-                <button className="btn-link" type="button" onClick={() => { setForm(formFromRow(row)); setError('') }}>Edit</button>
+                <button className="btn-link" type="button" onClick={() => {
+                  setForm(formFromRow(row))
+                  const hospital = hospitals.find((item) => String(item.id) === String(row.rumah_sakit_id))
+                  setHospitalQuery(hospital ? `${hospital.nama} (${hospital.iprs})` : '')
+                  setError('')
+                }}>Edit</button>
                 <button className="btn-link" type="button" onClick={() => togglePin(row)}>{row.pinned ? 'Lepas pin' : 'Pin'}</button>
                 <button className="btn-link text-red-600" type="button" onClick={() => setDeleteId(row.id)}>Hapus</button>
               </div>

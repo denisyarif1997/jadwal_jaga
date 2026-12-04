@@ -1,4 +1,12 @@
-import { createHmac, randomBytes, scrypt, timingSafeEqual } from 'node:crypto'
+import {
+  createCipheriv,
+  createDecipheriv,
+  createHash,
+  createHmac,
+  randomBytes,
+  scrypt,
+  timingSafeEqual,
+} from 'node:crypto'
 import { createClient } from '@libsql/client/http'
 
 const SESSION_COOKIE = 'pic_jaga_session'
@@ -77,6 +85,17 @@ const schema = [
     shift_id INTEGER REFERENCES shift(id) ON DELETE SET NULL,
     created_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
   )`,
+  `CREATE TABLE IF NOT EXISTS jadwal_share (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    token_hash TEXT NOT NULL UNIQUE,
+    version TEXT NOT NULL CHECK(version IN ('v1','v2')),
+    tanggal TEXT NOT NULL,
+    shift_id INTEGER,
+    token_ciphertext TEXT,
+    token_migrated INTEGER NOT NULL DEFAULT 0,
+    expires_at TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  )`,
   `CREATE TABLE IF NOT EXISTS bookmark (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     nama TEXT NOT NULL,
@@ -91,11 +110,13 @@ const schema = [
     judul TEXT NOT NULL,
     deskripsi TEXT NOT NULL DEFAULT '',
     status TEXT NOT NULL DEFAULT 'baru' CHECK(status IN ('baru','diproses','selesai')),
-    prioritas TEXT NOT NULL DEFAULT 'sedang' CHECK(prioritas IN ('rendah','sedang','tinggi')),
+    prioritas TEXT NOT NULL DEFAULT 'proses' CHECK(prioritas IN ('backlog','proses','complete')),
     tanggal_tindak_lanjut TEXT,
     pinned INTEGER NOT NULL DEFAULT 0 CHECK(pinned IN (0,1)),
-    created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
-    updated_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+    created_by_name TEXT,
+    updated_by_name TEXT,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
   )`,
   `CREATE TABLE IF NOT EXISTS log_aktivitas (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -142,6 +163,32 @@ function sessionSecret() {
     throw new Error('SESSION_SECRET harus diatur dengan minimal 32 karakter')
   }
   return secret
+}
+
+function scheduleShareEncryptionKey() {
+  return createHmac('sha256', sessionSecret())
+    .update('jadwal-share-token-encryption-v1')
+    .digest()
+}
+
+function encryptScheduleShareToken(token) {
+  const iv = randomBytes(12)
+  const cipher = createCipheriv('aes-256-gcm', scheduleShareEncryptionKey(), iv)
+  cipher.setAAD(Buffer.from('jadwal-share-token-v1'))
+  const encrypted = Buffer.concat([cipher.update(token, 'utf8'), cipher.final()])
+  return `v1:${Buffer.concat([iv, cipher.getAuthTag(), encrypted]).toString('base64url')}`
+}
+
+function decryptScheduleShareToken(value) {
+  const [version, encoded] = String(value || '').split(':')
+  const payload = Buffer.from(encoded || '', 'base64url')
+  if (version !== 'v1' || payload.length < 29) {
+    throw new Error('Token tautan jadwal tersimpan tidak valid')
+  }
+  const decipher = createDecipheriv('aes-256-gcm', scheduleShareEncryptionKey(), payload.subarray(0, 12))
+  decipher.setAAD(Buffer.from('jadwal-share-token-v1'))
+  decipher.setAuthTag(payload.subarray(12, 28))
+  return Buffer.concat([decipher.update(payload.subarray(28)), decipher.final()]).toString('utf8')
 }
 
 function signedSession(identity) {
@@ -239,11 +286,77 @@ async function transaction(callback) {
   }
 }
 
+async function migrateKendalaPriority() {
+  const rows = await execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='kendala_rs'")
+  if (rows[0]?.sql.includes("'backlog'") && rows[0]?.sql.includes("'proses'") && rows[0]?.sql.includes("'complete'")) {
+    return
+  }
+
+  await transaction(async (tx) => {
+    await tx.execute({ sql: 'DROP INDEX IF EXISTS idx_kendala_rs_status' })
+    await tx.execute({
+      sql: `CREATE TABLE kendala_rs_new (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        rumah_sakit_id INTEGER NOT NULL REFERENCES rumah_sakit(id) ON DELETE CASCADE,
+        no_ticket TEXT NOT NULL DEFAULT '',
+        judul TEXT NOT NULL,
+        deskripsi TEXT NOT NULL DEFAULT '',
+        status TEXT NOT NULL DEFAULT 'baru' CHECK(status IN ('baru','diproses','selesai')),
+        prioritas TEXT NOT NULL DEFAULT 'proses' CHECK(prioritas IN ('backlog','proses','complete')),
+        tanggal_tindak_lanjut TEXT,
+        pinned INTEGER NOT NULL DEFAULT 0 CHECK(pinned IN (0,1)),
+        created_by_name TEXT,
+        updated_by_name TEXT,
+        created_at TEXT NOT NULL DEFAULT (datetime('now')),
+        updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+      )`,
+    })
+    await tx.execute({
+      sql: `INSERT INTO kendala_rs_new
+        (id,rumah_sakit_id,no_ticket,judul,deskripsi,status,prioritas,tanggal_tindak_lanjut,pinned,
+         created_by_name,updated_by_name,created_at,updated_at)
+        SELECT id,rumah_sakit_id,no_ticket,judul,deskripsi,status,
+          CASE prioritas
+            WHEN 'rendah' THEN 'backlog'
+            WHEN 'sedang' THEN 'proses'
+            WHEN 'tinggi' THEN 'complete'
+            ELSE 'proses'
+          END,
+          tanggal_tindak_lanjut,pinned,created_by_name,updated_by_name,created_at,updated_at
+        FROM kendala_rs`,
+    })
+    await tx.execute({ sql: 'DROP TABLE kendala_rs' })
+    await tx.execute({ sql: 'ALTER TABLE kendala_rs_new RENAME TO kendala_rs' })
+    await tx.execute({
+      sql: 'CREATE INDEX idx_kendala_rs_status ON kendala_rs(status,pinned,tanggal_tindak_lanjut)',
+    })
+  })
+}
+
 async function initialize() {
   if (!initialized) {
     initialized = (async () => {
       const client = getDb()
       await client.batch(schema, 'write')
+      const shareColumns = (await execute('PRAGMA table_info(jadwal_share)')).map((row) => row.name)
+      if (!shareColumns.includes('shift_id')) {
+        await execute('ALTER TABLE jadwal_share ADD COLUMN shift_id INTEGER')
+      }
+      if (!shareColumns.includes('token_ciphertext')) {
+        await execute('ALTER TABLE jadwal_share ADD COLUMN token_ciphertext TEXT')
+      }
+      if (!shareColumns.includes('token_migrated')) {
+        await execute('ALTER TABLE jadwal_share ADD COLUMN token_migrated INTEGER NOT NULL DEFAULT 0')
+      }
+      await execute('CREATE INDEX IF NOT EXISTS idx_jadwal_share_lookup ON jadwal_share(version,tanggal,shift_id)')
+      const kendalaColumns = (await execute('PRAGMA table_info(kendala_rs)')).map((row) => row.name)
+      if (!kendalaColumns.includes('created_by_name')) {
+        await execute('ALTER TABLE kendala_rs ADD COLUMN created_by_name TEXT')
+      }
+      if (!kendalaColumns.includes('updated_by_name')) {
+        await execute('ALTER TABLE kendala_rs ADD COLUMN updated_by_name TEXT')
+      }
+      await migrateKendalaPriority()
       const userColumns = (await execute('PRAGMA table_info(user)')).map((row) => row.name)
       if (!userColumns.includes('jenis_support')) {
         await execute("ALTER TABLE user ADD COLUMN jenis_support TEXT NOT NULL DEFAULT 'dispatcher' CHECK(jenis_support IN ('dispatcher','resolver'))")
@@ -257,6 +370,14 @@ async function initialize() {
       if (!jagaColumns.includes('shift_id')) {
         await execute('ALTER TABLE nama_support_jaga ADD COLUMN shift_id INTEGER REFERENCES shift(id) ON DELETE SET NULL')
       }
+      await execute(`UPDATE jadwal_share SET shift_id=(
+        SELECT j.shift_id FROM nama_support_jaga j
+        WHERE j.tanggal=jadwal_share.tanggal ORDER BY j.id LIMIT 1
+      ) WHERE version='v1' AND shift_id IS NULL`)
+      await execute(`UPDATE jadwal_share SET shift_id=(
+        SELECT j.shift_id FROM jadwal_jaga_v2 j
+        WHERE j.tanggal=jadwal_share.tanggal ORDER BY j.id LIMIT 1
+      ) WHERE version='v2' AND shift_id IS NULL`)
       await transaction(async (tx) => {
         const count = async (table) => Number((await execute(
           `SELECT COUNT(*) AS count FROM ${table}`,
@@ -301,12 +422,62 @@ async function initialize() {
           }
         }
       })
+      await migrateLegacyScheduleShareTokens()
     })().catch((error) => {
       initialized = null
       throw error
     })
   }
   return initialized
+}
+
+async function migrateLegacyScheduleShareTokens() {
+  const candidates = await execute(
+    `SELECT id FROM jadwal_share
+     WHERE token_ciphertext IS NULL AND token_migrated=0 AND expires_at>?`,
+    [new Date().toISOString()],
+  )
+
+  for (const candidate of candidates) {
+    await transaction(async (tx) => {
+      const shares = await execute(
+        `SELECT id,version,tanggal,shift_id,expires_at FROM jadwal_share
+         WHERE id=? AND token_ciphertext IS NULL AND token_migrated=0 AND expires_at>?`,
+        [candidate.id, new Date().toISOString()],
+        tx,
+      )
+      const share = shares[0]
+      if (!share) return
+
+      const scheduleTable = share.version === 'v1' ? 'nama_support_jaga' : 'jadwal_jaga_v2'
+      const schedules = await execute(
+        `SELECT 1 AS available FROM ${scheduleTable}
+         WHERE tanggal=? AND shift_id IS ? LIMIT 1`,
+        [share.tanggal, share.shift_id],
+        tx,
+      )
+      const update = await tx.execute({
+        sql: 'UPDATE jadwal_share SET token_migrated=1 WHERE id=? AND token_ciphertext IS NULL AND token_migrated=0',
+        args: [share.id],
+      })
+      if (!update.rowsAffected || !schedules.length) return
+
+      const token = randomBytes(32).toString('base64url')
+      await tx.execute({
+        sql: `INSERT INTO jadwal_share
+          (token_hash,version,tanggal,shift_id,token_ciphertext,expires_at)
+          VALUES(?,?,?,?,?,?)`,
+        args: [
+          createHash('sha256').update(token).digest('hex'),
+          share.version,
+          share.tanggal,
+          share.shift_id,
+          encryptScheduleShareToken(token),
+          share.expires_at,
+        ],
+      })
+    })
+  }
 }
 
 async function listUsers() {
@@ -552,10 +723,35 @@ async function importHospitals(rows) {
   })
 }
 
-async function saveBatch(batchId, tanggal, hasil) {
+function resolveBatchShiftId(hasil, requestedShiftId) {
+  const shiftIds = new Set(hasil.map((item) => {
+    if (item?.shift_id === undefined || item.shift_id === null || item.shift_id === '') return null
+    const shiftId = Number(item.shift_id)
+    if (!Number.isInteger(shiftId) || shiftId < 1) throw badRequest('Shift jadwal tidak valid')
+    return shiftId
+  }))
+  if (shiftIds.size > 1) throw badRequest('Satu jadwal hanya dapat berisi satu shift')
+
+  const itemShiftId = shiftIds.values().next().value
+  const hasRequestedShift = requestedShiftId !== undefined && requestedShiftId !== null && requestedShiftId !== ''
+  const requested = hasRequestedShift ? Number(requestedShiftId) : itemShiftId
+  if (requested !== undefined && requested !== null && (!Number.isInteger(requested) || requested < 1)) {
+    throw badRequest('Shift jadwal tidak valid')
+  }
+  if (hasRequestedShift && itemShiftId !== undefined && itemShiftId !== requested) {
+    throw badRequest('Shift pilihan tidak sesuai dengan hasil jadwal')
+  }
+  return requested ?? null
+}
+
+async function saveBatch(batchId, tanggal, hasil, requestedShiftId) {
   if (!batchId || !tanggal || !Array.isArray(hasil)) throw new Error('Data hasil jaga tidak valid')
+  const shiftId = resolveBatchShiftId(hasil, requestedShiftId)
   await transaction(async (tx) => {
-    await tx.execute({ sql: 'DELETE FROM nama_support_jaga WHERE tanggal=?', args: [tanggal] })
+    await tx.execute({
+      sql: 'DELETE FROM nama_support_jaga WHERE tanggal=? AND shift_id IS ?',
+      args: [tanggal, shiftId],
+    })
     for (const item of hasil) {
       await tx.execute({
         sql: 'INSERT INTO nama_support_jaga(batch_id,tanggal,rumah_sakit_id,user_id,shift_id,bobot) VALUES(?,?,?,?,?,?)',
@@ -570,6 +766,7 @@ async function saveBatchV2(batchId, tanggal, hasil) {
   if (!batchId || !tanggal || !Array.isArray(hasil) || !hasil.length) {
     throw badRequest('Data hasil Kocok Jaga V2 tidak valid')
   }
+  const shiftId = resolveBatchShiftId(hasil)
   const dispatcherIds = new Set()
   const resolverIds = new Set()
   const hospitalIds = new Set()
@@ -600,7 +797,10 @@ async function saveBatchV2(batchId, tanggal, hasil) {
     throw badRequest('Semua Dispatcher dan Resolver harus merupakan user aktif')
   }
   await transaction(async (tx) => {
-    await tx.execute({ sql: 'DELETE FROM jadwal_jaga_v2 WHERE tanggal=?', args: [tanggal] })
+    await tx.execute({
+      sql: 'DELETE FROM jadwal_jaga_v2 WHERE tanggal=? AND shift_id IS ?',
+      args: [tanggal, shiftId],
+    })
     for (const item of hasil) {
       await tx.execute({
         sql: `INSERT INTO jadwal_jaga_v2
@@ -618,6 +818,148 @@ async function saveBatchV2(batchId, tanggal, hasil) {
     }
   })
   return { saved: hasil.length }
+}
+
+function scheduleShareExpiry(tanggal) {
+  if (typeof tanggal !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(tanggal)) {
+    throw badRequest('Tanggal jadwal tidak valid')
+  }
+  const expiry = new Date(`${tanggal}T16:59:59.999Z`)
+  if (Number.isNaN(expiry.getTime()) || expiry.toISOString().slice(0, 10) !== tanggal) {
+    throw badRequest('Tanggal jadwal tidak valid')
+  }
+  if (expiry.getTime() <= Date.now()) {
+    throw badRequest('Tautan hanya dapat dibuat sebelum pukul 23.59 WIB pada tanggal jadwal')
+  }
+  return expiry.toISOString()
+}
+
+async function createScheduleShare(input) {
+  const version = input.version
+  if (version !== 'v1' && version !== 'v2') throw badRequest('Versi jadwal tidak valid')
+  const tanggal = input.tanggal
+  const shiftId = Number(input.shiftId)
+  if (!Number.isInteger(shiftId) || shiftId < 1) throw badRequest('Shift jadwal tidak valid')
+  const expiresAt = scheduleShareExpiry(tanggal)
+  const scheduleTable = version === 'v1' ? 'nama_support_jaga' : 'jadwal_jaga_v2'
+  const existing = await execute(
+    `SELECT 1 AS available FROM ${scheduleTable} WHERE tanggal=? AND shift_id=? LIMIT 1`,
+    [tanggal, shiftId],
+  )
+  if (!existing.length) throw badRequest('Simpan jadwal terlebih dahulu sebelum membagikannya')
+
+  const token = randomBytes(32).toString('base64url')
+  const tokenHash = createHash('sha256').update(token).digest('hex')
+  const tokenCiphertext = encryptScheduleShareToken(token)
+  await transaction(async (tx) => {
+    await tx.execute({
+      sql: 'DELETE FROM jadwal_share WHERE version=? AND tanggal=? AND shift_id=?',
+      args: [version, tanggal, shiftId],
+    })
+    await tx.execute({
+      sql: `INSERT INTO jadwal_share
+        (token_hash,version,tanggal,shift_id,token_ciphertext,expires_at)
+        VALUES(?,?,?,?,?,?)`,
+      args: [tokenHash, version, tanggal, shiftId, tokenCiphertext, expiresAt],
+    })
+  })
+  return { token, expiresAt }
+}
+
+async function listActiveScheduleShares() {
+  const rows = await execute(`
+    WITH schedule_regions AS (
+      SELECT 'v1' AS version,j.tanggal,j.shift_id,r.wilayah_id,
+        COALESCE(w.nama,'Tanpa wilayah') AS wilayah_nama,
+        COUNT(DISTINCT r.id) AS jumlah_rs
+      FROM nama_support_jaga j
+      JOIN rumah_sakit r ON r.id=j.rumah_sakit_id
+      LEFT JOIN wilayah w ON w.id=r.wilayah_id
+      GROUP BY j.tanggal,j.shift_id,r.wilayah_id
+      UNION ALL
+      SELECT 'v2' AS version,j.tanggal,j.shift_id,r.wilayah_id,
+        COALESCE(w.nama,'Tanpa wilayah') AS wilayah_nama,
+        COUNT(DISTINCT r.id) AS jumlah_rs
+      FROM jadwal_jaga_v2 j
+      JOIN rumah_sakit r ON r.id=j.rumah_sakit_id
+      LEFT JOIN wilayah w ON w.id=r.wilayah_id
+      GROUP BY j.tanggal,j.shift_id,r.wilayah_id
+    )
+    SELECT s.id,s.version,s.tanggal,s.shift_id,s.expires_at,s.token_ciphertext,
+      regions.wilayah_id,regions.wilayah_nama,regions.jumlah_rs,sh.nama AS shift_nama
+    FROM jadwal_share s
+    JOIN schedule_regions regions
+      ON regions.version=s.version
+      AND regions.tanggal=s.tanggal
+      AND regions.shift_id IS s.shift_id
+    LEFT JOIN shift sh ON sh.id=regions.shift_id
+    WHERE s.expires_at>? AND s.token_ciphertext IS NOT NULL
+    ORDER BY s.tanggal DESC,regions.wilayah_nama,s.version,s.shift_id
+  `, [new Date().toISOString()])
+
+  const decryptedTokens = new Map()
+  return rows.map((row) => {
+    let token = decryptedTokens.get(row.id)
+    if (!token) {
+      token = decryptScheduleShareToken(row.token_ciphertext)
+      decryptedTokens.set(row.id, token)
+    }
+    return {
+      id: row.id,
+      version: row.version,
+      tanggal: row.tanggal,
+      shift_id: row.shift_id,
+      expires_at: row.expires_at,
+      wilayah_id: row.wilayah_id,
+      wilayah_nama: row.wilayah_nama,
+      jumlah_rs: row.jumlah_rs,
+      shift_nama: row.shift_nama,
+      token,
+    }
+  })
+}
+
+async function getSharedSchedule(token) {
+  if (typeof token !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(token)) {
+    throw Object.assign(new Error('Tautan jadwal tidak ditemukan atau sudah kedaluwarsa'), { statusCode: 404 })
+  }
+  const tokenHash = createHash('sha256').update(token).digest('hex')
+  const shares = await execute(
+    'SELECT version,tanggal,shift_id,expires_at FROM jadwal_share WHERE token_hash=?',
+    [tokenHash],
+  )
+  const share = shares[0]
+  if (!share || Date.parse(share.expires_at) <= Date.now()) {
+    throw Object.assign(new Error('Tautan jadwal tidak ditemukan atau sudah kedaluwarsa'), { statusCode: 404 })
+  }
+
+  const rows = share.version === 'v1'
+    ? await execute(`SELECT r.nama AS rumah_sakit_nama,r.iprs,r.tingkat_keramaian_grup,
+        u.nama AS support_nama,
+        s.nama AS shift_nama
+      FROM nama_support_jaga j
+      JOIN rumah_sakit r ON r.id=j.rumah_sakit_id
+      JOIN user u ON u.id=j.user_id
+      LEFT JOIN shift s ON s.id=j.shift_id
+      WHERE j.tanggal=? AND j.shift_id IS ? ORDER BY r.nama`, [share.tanggal, share.shift_id])
+    : await execute(`SELECT r.nama AS rumah_sakit_nama,r.iprs,r.tingkat_keramaian_grup,
+        d.nama AS dispatcher_nama,
+        resolver.nama AS resolver_nama,s.nama AS shift_nama
+      FROM jadwal_jaga_v2 j
+      JOIN rumah_sakit r ON r.id=j.rumah_sakit_id
+      JOIN user d ON d.id=j.dispatcher_id
+      JOIN user resolver ON resolver.id=j.resolver_id
+      LEFT JOIN shift s ON s.id=j.shift_id
+      WHERE j.tanggal=? AND j.shift_id IS ? ORDER BY r.nama`, [share.tanggal, share.shift_id])
+  if (!rows.length) {
+    throw Object.assign(new Error('Jadwal pada tautan ini tidak lagi tersedia'), { statusCode: 404 })
+  }
+  return {
+    version: share.version,
+    tanggal: share.tanggal,
+    expiresAt: share.expires_at,
+    rows,
+  }
 }
 
 async function updateJagaUser(input) {
@@ -726,8 +1068,7 @@ function validateKendalaRSInput(input) {
   const deskripsi = optionalText(input.deskripsi, 'Catatan', 2000)
   const status = input.status || 'baru'
   if (!['baru', 'diproses', 'selesai'].includes(status)) throw badRequest('Status kendala tidak valid')
-  const prioritas = input.prioritas || 'sedang'
-  if (!['rendah', 'sedang', 'tinggi'].includes(prioritas)) throw badRequest('Prioritas kendala tidak valid')
+  const prioritas = normalizeKendalaPriority(input.prioritas)
   const tanggalTindakLanjut = optionalText(input.tanggal_tindak_lanjut, 'Tanggal tindak lanjut', 10)
   if (tanggalTindakLanjut) {
     const parsedDate = Date.parse(`${tanggalTindakLanjut}T00:00:00.000Z`)
@@ -753,6 +1094,19 @@ function validateKendalaRSInput(input) {
   }
 }
 
+function normalizeKendalaPriority(value) {
+  const legacyValues = new Map([
+    ['rendah', 'backlog'],
+    ['sedang', 'proses'],
+    ['tinggi', 'complete'],
+  ])
+  const prioritas = legacyValues.get(value) || value || 'proses'
+  if (!['backlog', 'proses', 'complete'].includes(prioritas)) {
+    throw badRequest('Prioritas kendala tidak valid')
+  }
+  return prioritas
+}
+
 async function validateKendalaRumahSakit(id) {
   const rows = await execute('SELECT id FROM rumah_sakit WHERE id=?', [id])
   if (!rows.length) throw badRequest('Rumah sakit tidak ditemukan')
@@ -768,13 +1122,13 @@ async function listKendalaRS() {
       k.tanggal_tindak_lanjut ASC,k.updated_at DESC,k.id DESC`)
 }
 
-async function addKendalaRS(input) {
+async function addKendalaRS(input, session) {
   const kendala = validateKendalaRSInput(input)
   await validateKendalaRumahSakit(kendala.rumahSakitId)
   await execute(
     `INSERT INTO kendala_rs
-      (rumah_sakit_id,no_ticket,judul,deskripsi,status,prioritas,tanggal_tindak_lanjut,pinned)
-      VALUES(?,?,?,?,?,?,?,?)`,
+      (rumah_sakit_id,no_ticket,judul,deskripsi,status,prioritas,tanggal_tindak_lanjut,pinned,created_by_name,updated_by_name,created_at,updated_at)
+      VALUES(?,?,?,?,?,?,?,?,?,?,datetime('now'),datetime('now'))`,
     [
       kendala.rumahSakitId,
       kendala.noTicket,
@@ -784,12 +1138,14 @@ async function addKendalaRS(input) {
       kendala.prioritas,
       kendala.tanggalTindakLanjut,
       kendala.pinned,
+      session.nama,
+      session.nama,
     ],
   )
   return { saved: true }
 }
 
-async function updateKendalaRS(input) {
+async function updateKendalaRS(input, session) {
   const id = Number(input.id)
   if (!Number.isInteger(id) || id < 1) throw badRequest('Catatan kendala tidak valid')
   const kendala = validateKendalaRSInput(input)
@@ -798,7 +1154,7 @@ async function updateKendalaRS(input) {
   if (!existing.length) throw Object.assign(new Error('Catatan kendala tidak ditemukan'), { statusCode: 404 })
   await execute(
     `UPDATE kendala_rs SET rumah_sakit_id=?,no_ticket=?,judul=?,deskripsi=?,status=?,prioritas=?,
-      tanggal_tindak_lanjut=?,pinned=?,updated_at=datetime('now','localtime') WHERE id=?`,
+      tanggal_tindak_lanjut=?,pinned=?,updated_by_name=?,updated_at=datetime('now') WHERE id=?`,
     [
       kendala.rumahSakitId,
       kendala.noTicket,
@@ -808,6 +1164,7 @@ async function updateKendalaRS(input) {
       kendala.prioritas,
       kendala.tanggalTindakLanjut,
       kendala.pinned,
+      session.nama,
       id,
     ],
   )
@@ -1039,8 +1396,8 @@ async function backupImport(data) {
       for (const row of data.tables.kendala_rs) {
         await tx.execute({
           sql: `INSERT INTO kendala_rs
-            (id,rumah_sakit_id,no_ticket,judul,deskripsi,status,prioritas,tanggal_tindak_lanjut,pinned,created_at,updated_at)
-            VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
+            (id,rumah_sakit_id,no_ticket,judul,deskripsi,status,prioritas,tanggal_tindak_lanjut,pinned,created_by_name,updated_by_name,created_at,updated_at)
+            VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`,
           args: [
             row.id,
             row.rumah_sakit_id,
@@ -1048,9 +1405,11 @@ async function backupImport(data) {
             row.judul,
             row.deskripsi ?? '',
             row.status || 'baru',
-            row.prioritas || 'sedang',
+            normalizeKendalaPriority(row.prioritas),
             row.tanggal_tindak_lanjut || null,
             row.pinned ? 1 : 0,
+            row.created_by_name || null,
+            row.updated_by_name || null,
             row.created_at,
             row.updated_at || row.created_at,
           ],
@@ -1105,7 +1464,7 @@ async function resetData() {
   return { reset: true }
 }
 
-async function dispatch(action, input) {
+async function dispatch(action, input, session) {
   switch (action) {
     case 'users': return listUsers()
     case 'loginAccounts': return listLoginAccounts()
@@ -1176,8 +1535,8 @@ async function dispatch(action, input) {
     case 'updateBookmark': return updateBookmark(input)
     case 'deleteBookmark': return deleteBookmark(input.id)
     case 'kendalaRS': return listKendalaRS()
-    case 'addKendalaRS': return addKendalaRS(input)
-    case 'updateKendalaRS': return updateKendalaRS(input)
+    case 'addKendalaRS': return addKendalaRS(input, session)
+    case 'updateKendalaRS': return updateKendalaRS(input, session)
     case 'deleteKendalaRS': return deleteKendalaRS(input.id)
     case 'activeSupport':
       return execute(`SELECT u.id,u.nama,u.no_hp,u.wilayah_id,'support' AS role,u.aktif,u.created_at,
@@ -1189,13 +1548,19 @@ async function dispatch(action, input) {
         WHERE tanggal>=date('now','localtime',?) ORDER BY tanggal ASC,id ASC`,
       [`-${Math.max(1, Math.min(365, Number(input.days) || 30))} days`])
     case 'existingDate':
-      return execute('SELECT * FROM nama_support_jaga WHERE tanggal=? LIMIT 1', [input.tanggal])
+      return input.shiftId === undefined
+        ? execute('SELECT * FROM nama_support_jaga WHERE tanggal=? LIMIT 1', [input.tanggal])
+        : execute('SELECT * FROM nama_support_jaga WHERE tanggal=? AND shift_id=? LIMIT 1', [input.tanggal, Number(input.shiftId)])
     case 'existingDateV2':
       return execute(`SELECT j.*,r.wilayah_id FROM jadwal_jaga_v2 j
         JOIN rumah_sakit r ON r.id=j.rumah_sakit_id
-        WHERE j.tanggal=? ORDER BY r.wilayah_id,r.nama`, [input.tanggal])
-    case 'saveBatch': return saveBatch(input.batchId, input.tanggal, input.hasil)
+        WHERE j.tanggal=?${input.shiftId === undefined ? '' : ' AND j.shift_id=?'}
+        ORDER BY r.wilayah_id,r.nama`,
+      input.shiftId === undefined ? [input.tanggal] : [input.tanggal, Number(input.shiftId)])
+    case 'activeScheduleShares': return listActiveScheduleShares()
+    case 'saveBatch': return saveBatch(input.batchId, input.tanggal, input.hasil, input.shiftId)
     case 'saveBatchV2': return saveBatchV2(input.batchId, input.tanggal, input.hasil)
+    case 'createScheduleShare': return createScheduleShare(input)
     case 'updateJagaUser': return updateJagaUser(input)
     case 'swapJagaUsers': return swapJagaUsers(input)
     case 'deleteBatch':
@@ -1252,6 +1617,19 @@ export async function handler(event) {
       return jsonResponse(200, { authenticated: Boolean(await authenticatedSession(event)) })
     } catch (error) {
       return jsonResponse(500, { error: error.message })
+    }
+  }
+
+  if (method === 'GET' && action === 'sharedSchedule') {
+    try {
+      await initialize()
+      return jsonResponse(200, { result: await getSharedSchedule(event.queryStringParameters?.token) })
+    } catch (error) {
+      const statusCode = error.statusCode || 500
+      if (statusCode === 500) console.error('Shared schedule request failed:', error)
+      return jsonResponse(statusCode, {
+        error: statusCode === 500 ? 'Jadwal tidak dapat dimuat saat ini' : error.message,
+      })
     }
   }
 
@@ -1340,7 +1718,7 @@ export async function handler(event) {
     if (!session) return jsonResponse(401, { error: 'Sesi login berakhir. Silakan login kembali.' })
     await initialize()
     const input = JSON.parse(event.body || '{}')
-    const result = await dispatch(action, input)
+    const result = await dispatch(action, input, session)
     const activity = buildActivityEntry(action, input, result)
     if (activity) await logActivity(session, activity)
     return jsonResponse(200, { result })

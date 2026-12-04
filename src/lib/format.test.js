@@ -1,5 +1,21 @@
 import { describe, expect, it } from 'vitest'
-import { emojiKeramaian, formatTanggalHari, teksWhatsApp, toBookmarkHref, toIprsHref } from './format'
+import { emojiKeramaian, formatTanggalHari, formatWaktu, teksWhatsApp, toBookmarkHref, toIprsHref } from './format'
+
+describe('formatWaktu', () => {
+  it('formats UTC timestamps in the Jakarta timezone regardless of the host timezone', () => {
+    const expected = new Intl.DateTimeFormat('id-ID', {
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+      timeZone: 'Asia/Jakarta',
+    }).format(new Date('2026-12-04T11:00:00Z'))
+
+    expect(formatWaktu('2026-12-04 11:00:00')).toBe(expected)
+  })
+})
 
 describe('emojiKeramaian', () => {
   it('uses the same traffic-level colors as the original shuffle page', () => {

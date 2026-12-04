@@ -5,7 +5,7 @@ import BadgeKeramaian from '../components/BadgeKeramaian'
 import Pagination from '../components/Pagination'
 import { useDb } from '../context/DbContext'
 import { repo } from '../db/repo'
-import { formatTanggal } from '../lib/format'
+import { formatTanggal, formatWaktu } from '../lib/format'
 import { usePagination } from '../hooks/usePagination'
 
 const recentDays = createRecentDays()
@@ -16,9 +16,13 @@ export default function Dashboard() {
   const [hospitals, setHospitals] = useState([])
   const [regions, setRegions] = useState([])
   const [activity, setActivity] = useState([])
+  const [kendalaRows, setKendalaRows] = useState([])
+  const [shareLinks, setShareLinks] = useState([])
   const [latestRows, setLatestRows] = useState([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
+  const [copyError, setCopyError] = useState('')
+  const [copiedShareId, setCopiedShareId] = useState(null)
   const [loadErrors, setLoadErrors] = useState({})
   const [loadAttempt, setLoadAttempt] = useState(0)
   const latestPagination = usePagination(latestRows)
@@ -33,6 +37,8 @@ export default function Dashboard() {
         repo.rumahSakit(),
         repo.wilayahAll(),
         repo.historyWindow(30),
+        repo.kendalaRS(),
+        repo.activeScheduleShares(),
       ])
       const readRows = (result, key, label) => {
         if (result.status === 'rejected') {
@@ -56,6 +62,8 @@ export default function Dashboard() {
         (row) => Number(row.aktif) === 1,
       )
       const activityRows = readRows(results[3], 'activity', 'Aktivitas')
+      const issueRows = readRows(results[4], 'kendala', 'Kendala RS')
+      const shareRows = readRows(results[5], 'shares', 'Tautan jadwal')
       if (failures.activity) failures.recent = 'Riwayat terbaru tidak dapat ditentukan'
       const latestDate = activityRows.reduce(
         (latest, row) => row.tanggal > latest ? row.tanggal : latest,
@@ -79,6 +87,8 @@ export default function Dashboard() {
       setHospitals(hospitalRows)
       setRegions(regionRows)
       setActivity(activityRows)
+      setKendalaRows(issueRows)
+      setShareLinks(shareRows)
       setLatestRows(recentRows)
       setLoadErrors(failures)
       setError(Object.values(failures).join('. '))
@@ -94,6 +104,8 @@ export default function Dashboard() {
         regions: message,
         activity: message,
         recent: message,
+        kendala: message,
+        shares: message,
       })
       setError(message)
       setLoading(false)
@@ -118,6 +130,8 @@ export default function Dashboard() {
   }, [0, 0, 0]), [activity])
   const totalWeight = weights.reduce((sum, count) => sum + count, 0)
   const latestDate = latestRows[0]?.tanggal
+  const openKendalaCount = kendalaRows.filter((row) => row.status !== 'selesai').length
+  const activeShareCount = new Set(shareLinks.map((share) => share.id)).size
   const stats = [
     { label: 'Support aktif', value: supports.length, detail: 'Siap dijadwalkan', source: 'supports', icon: '👥', color: 'blue' },
     { label: 'Rumah sakit', value: hospitals.length, detail: 'Terdaftar & aktif', source: 'hospitals', icon: '🏥', color: 'green' },
@@ -125,16 +139,41 @@ export default function Dashboard() {
     { label: 'Jaga 30 hari', value: activity.length, detail: 'Penugasan tercatat', source: 'activity', icon: '📅', color: 'purple' },
     { label: 'Bobot total', value: totalWeight, detail: 'Penugasan 30 hari terakhir', source: 'activity', icon: '⚖️', color: 'amber' },
     { label: 'Jaga terbaru', value: latestRows.length, detail: latestDate ? `Tanggal ${formatTanggal(latestDate)}` : 'Belum ada riwayat', source: 'recent', icon: '🗓️', color: 'teal' },
+    { label: 'Kendala terbuka', value: openKendalaCount, detail: 'Belum berstatus selesai', source: 'kendala', icon: '🛠️', color: 'amber' },
+    { label: 'Tautan aktif', value: activeShareCount, detail: 'Tautan jadwal yang masih berlaku', source: 'shares', icon: '🔗', color: 'blue' },
   ]
 
   const quickActions = [
-    { label: 'Kocok Jadwal', icon: '🎲', to: '/kocok', color: 'green' },
-    { label: 'Tambah RS', icon: '🏥', to: '/rumah-sakit', color: 'blue' },
-    { label: 'Kelola User', icon: '👤', to: '/manajemen-user', color: 'indigo' },
+    { label: 'Kocok Jaga V1', icon: '🎲', to: '/kocok', color: 'green' },
+    { label: 'Kocok Jaga V2', icon: '👥', to: '/kocok-v2', color: 'indigo' },
+    { label: 'Kendala RS', icon: '🛠️', to: '/kendala-rs', color: 'amber' },
+    { label: 'Master Rumah Sakit', icon: '🏥', to: '/rumah-sakit', color: 'blue' },
     { label: 'Lihat Riwayat', icon: '📋', to: '/riwayat', color: 'purple' },
     { label: 'Statistik', icon: '📊', to: '/statistik', color: 'amber' },
-    { label: 'Backup Data', icon: '💾', to: '/backup', color: 'teal' },
   ]
+
+  const shareGroups = useMemo(() => {
+    const groups = new Map()
+    for (const share of shareLinks) {
+      const name = share.wilayah_nama || 'Tanpa wilayah'
+      if (!groups.has(name)) groups.set(name, [])
+      groups.get(name).push(share)
+    }
+    return [...groups.entries()]
+      .sort(([first], [second]) => first.localeCompare(second, 'id'))
+      .map(([name, shares]) => ({ name, shares }))
+  }, [shareLinks])
+
+  const shareUrl = (token) => `${window.location.origin}${window.location.pathname}#/bagikan/${token}`
+  const copyShareUrl = async (share) => {
+    try {
+      await navigator.clipboard.writeText(shareUrl(share.token))
+      setCopiedShareId(share.id)
+      setCopyError('')
+    } catch (cause) {
+      setCopyError(cause?.message || 'Link tidak dapat disalin. Salin alamat link secara manual.')
+    }
+  }
 
   const activityFeed = latestRows.slice(0, 4).map((row) => ({
     title: `${row.rs_nama} dijaga oleh ${row.support_nama}`,
@@ -153,7 +192,7 @@ export default function Dashboard() {
         <div>
           <p className="dashboard-eyebrow">Ringkasan Operasional</p>
           <h1 className="page-title">Dashboard</h1>
-          <p className="mt-2 text-sm text-body">Pantau kesiapan tim, aktivitas jaga, dan distribusi beban terbaru.</p>
+          <p className="mt-2 text-sm text-body">Pantau kesiapan tim, aktivitas jaga, kendala RS, dan tautan jadwal aktif.</p>
         </div>
         <div className="dashboard-actions">
           <Link className="btn-erp-outline" to="/riwayat">Lihat Semua Riwayat</Link>
@@ -207,6 +246,72 @@ export default function Dashboard() {
                 </Link>
               ))}
             </div>
+          </div>
+        </div>
+      </section>
+
+      <section>
+        <div className="erp-card">
+          <div className="erp-card-body">
+            <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <h2 className="erp-card-title">Link Bagikan Jadwal Aktif</h2>
+                <p className="mt-1 text-sm text-body">Tautan aktif ditampilkan berdasarkan wilayah rumah sakit yang tercakup.</p>
+              </div>
+              <Link className="btn-link" to="/kocok">Buat tautan jadwal →</Link>
+            </div>
+            {loading ? (
+              <div className="empty-state enhanced">Memuat tautan jadwal...</div>
+            ) : loadErrors.shares ? (
+              <div className="empty-state enhanced" role="alert">Tautan jadwal tidak dapat dimuat: {loadErrors.shares}</div>
+            ) : shareGroups.length ? (
+              <div className="grid gap-5">
+                {shareGroups.map((group) => (
+                  <section key={group.name} aria-label={`Tautan jadwal wilayah ${group.name}`}>
+                    <h3 className="mb-3 text-sm font-semibold text-text-heading">{group.name}</h3>
+                    <div className="grid gap-3 lg:grid-cols-2">
+                      {group.shares.map((share) => {
+                        const url = shareUrl(share.token)
+                        return (
+                          <article key={`${group.name}-${share.id}`} className="rounded-xl border border-slate-200 p-4">
+                            <div className="flex flex-wrap items-start justify-between gap-2">
+                              <div>
+                                <p className="font-semibold text-text-heading">
+                                  {share.version === 'v2' ? 'Kocok Jaga V2' : 'Kocok Jaga V1'}
+                                  {' · '}{formatTanggal(share.tanggal)}
+                                </p>
+                                <p className="mt-1 text-sm text-body">
+                                  Shift: {share.shift_nama || 'Belum ditentukan'} · {share.jumlah_rs} RS
+                                </p>
+                              </div>
+                              <span className="text-xs text-body">Berlaku s.d. {formatWaktu(share.expires_at)}</span>
+                            </div>
+                            <a
+                              className="mt-3 block break-all text-xs text-primary-700 underline underline-offset-2"
+                              href={url}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                            >
+                              {url}
+                            </a>
+                            <button
+                              type="button"
+                              className="btn-secondary mt-3"
+                              onClick={() => copyShareUrl(share)}
+                            >
+                              {copiedShareId === share.id ? 'Tersalin' : 'Salin link'}
+                            </button>
+                          </article>
+                        )
+                      })}
+                    </div>
+                  </section>
+                ))}
+              </div>
+            ) : (
+              <div className="empty-state enhanced">Belum ada tautan jadwal aktif. Bagikan jadwal tersimpan melalui menu Kocok Jaga.</div>
+            )}
+            {copyError && <p className="mt-3 text-sm text-red-700" role="alert">{copyError}</p>}
           </div>
         </div>
       </section>

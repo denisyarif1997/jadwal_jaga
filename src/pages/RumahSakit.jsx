@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import { repo } from '../db/repo'
 import { useDb } from '../context/DbContext'
 import BadgeKeramaian from '../components/BadgeKeramaian'
@@ -9,8 +10,9 @@ import { toCsv, toIprsHref } from '../lib/format'
 
 export default function RumahSakit() {
   const { refresh } = useDb()
+  const [searchParams, setSearchParams] = useSearchParams()
   const [rows, setRows] = useState([])
-  const [search, setSearch] = useState('')
+  const search = searchParams.get('search') || ''
   const [filter, setFilter] = useState('')
   const [wilayahFilter, setWilayahFilter] = useState('')
   const [form, setForm] = useState({ id: null, nama: '', iprs: '', tingkat_keramaian_grup: 'hijau', wilayah_id: '', aktif: 1 })
@@ -34,6 +36,12 @@ export default function RumahSakit() {
     }
   }
   useEffect(() => { load().catch((error) => notify(error.message)) }, [])
+  const updateSearch = (value) => {
+    const nextParams = new URLSearchParams(searchParams)
+    if (value) nextParams.set('search', value)
+    else nextParams.delete('search')
+    setSearchParams(nextParams, { replace: true })
+  }
   const submit = async (event) => {
     event.preventDefault()
     setError('')
@@ -238,7 +246,7 @@ export default function RumahSakit() {
         {error && <p className="text-sm text-red-600 md:col-span-4">{error}</p>}
       </form>
       <div className="mt-5 grid gap-2 sm:grid-cols-3 md:flex">
-        <input className="input w-full sm:max-w-none md:max-w-xs" placeholder="Cari nama atau IPRS..." value={search} onChange={(e) => setSearch(e.target.value)}/>
+        <input className="input w-full sm:max-w-none md:max-w-xs" placeholder="Cari nama atau IPRS..." value={search} onChange={(e) => updateSearch(e.target.value)}/>
         <select aria-label="Filter warna keramaian" className="input w-full sm:max-w-none md:max-w-xs" value={filter} onChange={(e) => setFilter(e.target.value)}><option value="">Semua warna</option><option value="hijau">Hijau</option><option value="kuning">Kuning</option><option value="merah">Merah</option></select>
         <select aria-label="Filter wilayah" className="input w-full sm:max-w-none md:max-w-xs" value={wilayahFilter} onChange={(e) => setWilayahFilter(e.target.value)}>
           <option value="">Semua wilayah</option>

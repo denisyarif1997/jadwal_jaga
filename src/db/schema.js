@@ -61,11 +61,13 @@ CREATE TABLE IF NOT EXISTS kendala_rs (
   judul TEXT NOT NULL,
   deskripsi TEXT NOT NULL DEFAULT '',
   status TEXT NOT NULL DEFAULT 'baru' CHECK(status IN ('baru','diproses','selesai')),
-  prioritas TEXT NOT NULL DEFAULT 'sedang' CHECK(prioritas IN ('rendah','sedang','tinggi')),
+  prioritas TEXT NOT NULL DEFAULT 'proses' CHECK(prioritas IN ('backlog','proses','complete')),
   tanggal_tindak_lanjut TEXT,
   pinned INTEGER NOT NULL DEFAULT 0 CHECK(pinned IN (0,1)),
-  created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
-  updated_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+  created_by_name TEXT,
+  updated_by_name TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 CREATE INDEX IF NOT EXISTS idx_jaga_tanggal ON nama_support_jaga(tanggal);
 CREATE INDEX IF NOT EXISTS idx_jaga_user ON nama_support_jaga(user_id);
@@ -75,6 +77,47 @@ CREATE INDEX IF NOT EXISTS idx_kendala_rs_status ON kendala_rs(status,pinned,tan
 `
 
 export function migrate(db) {
+  const kendalaCols = db.exec("PRAGMA table_info(kendala_rs)")[0]?.values.map((row) => row[1]) ?? []
+  if (!kendalaCols.includes('created_by_name')) {
+    db.run('ALTER TABLE kendala_rs ADD COLUMN created_by_name TEXT')
+  }
+  if (!kendalaCols.includes('updated_by_name')) {
+    db.run('ALTER TABLE kendala_rs ADD COLUMN updated_by_name TEXT')
+  }
+  const kendalaSql = db.exec("SELECT sql FROM sqlite_master WHERE type='table' AND name='kendala_rs'")[0]?.values[0]?.[0] ?? ''
+  if (!kendalaSql.includes("'backlog'") || !kendalaSql.includes("'proses'") || !kendalaSql.includes("'complete'")) {
+    db.run('DROP INDEX IF EXISTS idx_kendala_rs_status')
+    db.run(`CREATE TABLE kendala_rs_new (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        rumah_sakit_id INTEGER NOT NULL REFERENCES rumah_sakit(id) ON DELETE CASCADE,
+        no_ticket TEXT NOT NULL DEFAULT '',
+        judul TEXT NOT NULL,
+        deskripsi TEXT NOT NULL DEFAULT '',
+        status TEXT NOT NULL DEFAULT 'baru' CHECK(status IN ('baru','diproses','selesai')),
+        prioritas TEXT NOT NULL DEFAULT 'proses' CHECK(prioritas IN ('backlog','proses','complete')),
+        tanggal_tindak_lanjut TEXT,
+        pinned INTEGER NOT NULL DEFAULT 0 CHECK(pinned IN (0,1)),
+        created_by_name TEXT,
+        updated_by_name TEXT,
+        created_at TEXT NOT NULL DEFAULT (datetime('now')),
+        updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+      )`)
+    db.run(`INSERT INTO kendala_rs_new
+      (id,rumah_sakit_id,no_ticket,judul,deskripsi,status,prioritas,tanggal_tindak_lanjut,pinned,
+       created_by_name,updated_by_name,created_at,updated_at)
+      SELECT id,rumah_sakit_id,no_ticket,judul,deskripsi,status,
+        CASE prioritas
+          WHEN 'rendah' THEN 'backlog'
+          WHEN 'sedang' THEN 'proses'
+          WHEN 'tinggi' THEN 'complete'
+          ELSE 'proses'
+        END,
+        tanggal_tindak_lanjut,pinned,created_by_name,updated_by_name,created_at,updated_at
+      FROM kendala_rs`)
+    db.run('DROP TABLE kendala_rs')
+    db.run('ALTER TABLE kendala_rs_new RENAME TO kendala_rs')
+    db.run('CREATE INDEX idx_kendala_rs_status ON kendala_rs(status,pinned,tanggal_tindak_lanjut)')
+  }
   const jagaCols = db.exec("PRAGMA table_info(nama_support_jaga)")[0]?.values.map((row) => row[1]) ?? []
   if (!jagaCols.includes('shift_id')) {
     db.run('ALTER TABLE nama_support_jaga ADD COLUMN shift_id INTEGER REFERENCES shift(id) ON DELETE SET NULL')

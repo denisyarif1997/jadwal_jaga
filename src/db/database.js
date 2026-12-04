@@ -15,9 +15,11 @@ export function getPendingRequests() {
 }
 
 async function request(action, payload, method = 'POST') {
-  const url = method === 'GET'
-    ? `/api?action=${encodeURIComponent(action)}`
-    : '/api'
+  const query = new URLSearchParams({ action })
+  if (method === 'GET') {
+    Object.entries(payload).forEach(([key, value]) => query.set(key, String(value)))
+  }
+  const url = method === 'GET' ? `/api?${query}` : '/api'
   pendingRequests += 1
   notifyLoading()
   try {
@@ -60,3 +62,4 @@ export const getSession = () => request('session', {}, 'GET')
 export const login = (username, password) => request('login', { username, password })
 export const logout = () => request('logout')
 export const callApi = (action, payload = {}) => request(action, payload)
+export const getSharedSchedule = (token) => request('sharedSchedule', { token }, 'GET')

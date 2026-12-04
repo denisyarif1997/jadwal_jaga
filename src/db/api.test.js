@@ -23,9 +23,12 @@ describe('Turso API authentication and data access', () => {
         origin: 'http://localhost:8888',
         cookie,
       },
-      queryStringParameters: method === 'GET' ? { action: body } : {},
+      queryStringParameters: method === 'GET'
+        ? typeof body === 'string' ? { action: body } : body
+        : {},
       body: method === 'POST' ? JSON.stringify(body) : null,
     })
+    const shareDate = new Date(Date.now() + 2 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10)
 
     const denied = await handler(makeEvent('POST', { action: 'users' }))
     expect(denied.statusCode).toBe(401)
@@ -231,9 +234,11 @@ describe('Turso API authentication and data access', () => {
       judul: 'Koneksi SIMRS terputus',
       deskripsi: 'Sudah koordinasi dengan tim jaringan',
       status: 'diproses',
-      prioritas: 'tinggi',
+      prioritas: 'backlog',
       tanggal_tindak_lanjut: '2026-12-10',
       pinned: true,
+      created_by_name: 'Nama palsu',
+      updated_by_name: 'Nama palsu',
     }, sessionCookie))
     expect(addKendalaResponse.statusCode).toBe(200)
 
@@ -253,9 +258,11 @@ describe('Turso API authentication and data access', () => {
       no_ticket: 'INC-2026-001',
       judul: 'Koneksi SIMRS terputus',
       status: 'diproses',
-      prioritas: 'tinggi',
+      prioritas: 'backlog',
       pinned: 1,
       rs_nama: 'RS Harapan Bunda',
+      created_by_name: 'Admin Utama',
+      updated_by_name: 'Admin Utama',
     })
 
     const updateKendalaResponse = await handler(makeEvent('POST', {
@@ -266,9 +273,10 @@ describe('Turso API authentication and data access', () => {
       judul: 'Koneksi SIMRS dipantau',
       deskripsi: 'Menunggu konfirmasi rumah sakit',
       status: 'selesai',
-      prioritas: 'sedang',
+      prioritas: 'proses',
       tanggal_tindak_lanjut: '',
       pinned: false,
+      updated_by_name: 'Nama palsu',
     }, sessionCookie))
     expect(updateKendalaResponse.statusCode).toBe(200)
 
@@ -277,7 +285,47 @@ describe('Turso API authentication and data access', () => {
       no_ticket: 'INC-2026-001',
       judul: 'Koneksi SIMRS dipantau',
       status: 'selesai',
+      prioritas: 'proses',
       pinned: 0,
+      created_by_name: 'Admin Utama',
+      updated_by_name: 'Admin Utama',
+    })
+
+    const reenableAccountResponse = await handler(makeEvent('POST', {
+      action: 'updateLoginAccount',
+      id: accountRows[0].id,
+      nama: 'Support Baru',
+      username: 'support-baru@example.com',
+      password: '',
+      jabatanId: 1,
+      aktif: 1,
+    }, sessionCookie))
+    expect(reenableAccountResponse.statusCode).toBe(200)
+    const editorLoginResponse = await handler(makeEvent('POST', {
+      action: 'login',
+      username: 'support-baru@example.com',
+      password: 'password-baru-123',
+    }))
+    const editorCookie = editorLoginResponse.headers['Set-Cookie'].split(';')[0]
+    const editorUpdateResponse = await handler(makeEvent('POST', {
+      action: 'updateKendalaRS',
+      id: kendalaRows[0].id,
+      rumah_sakit_id: kendalaRows[0].rumah_sakit_id,
+      no_ticket: 'INC-2026-001',
+      judul: 'Koneksi SIMRS dipantau',
+      deskripsi: 'Menunggu konfirmasi rumah sakit',
+      status: 'selesai',
+      prioritas: 'tinggi',
+      tanggal_tindak_lanjut: '',
+      pinned: false,
+      updated_by_name: 'Nama palsu',
+    }, editorCookie))
+    expect(editorUpdateResponse.statusCode).toBe(200)
+    const editedKendalaResponse = await handler(makeEvent('POST', { action: 'kendalaRS' }, sessionCookie))
+    expect(JSON.parse(editedKendalaResponse.body).result[0]).toMatchObject({
+      created_by_name: 'Admin Utama',
+      updated_by_name: 'Support Baru',
+      prioritas: 'complete',
     })
 
     const duplicateRoleV2Response = await handler(makeEvent('POST', {
@@ -360,6 +408,9 @@ describe('Turso API authentication and data access', () => {
       no_ticket: 'INC-2026-001',
       judul: 'Koneksi SIMRS dipantau',
       status: 'selesai',
+      prioritas: 'complete',
+      created_by_name: 'Admin Utama',
+      updated_by_name: 'Support Baru',
     })
     const restoredAccounts = await handler(makeEvent('POST', { action: 'loginAccounts' }, sessionCookie))
     expect(JSON.parse(restoredAccounts.body).result).toHaveLength(1)
@@ -370,6 +421,108 @@ describe('Turso API authentication and data access', () => {
       tanggal: '2026-12-01',
     }, sessionCookie))
     expect(JSON.parse(restoredV2.body).result).toHaveLength(1)
+    const shareShiftsResponse = await handler(makeEvent('POST', { action: 'shiftAll' }, sessionCookie))
+    const shareShifts = JSON.parse(shareShiftsResponse.body).result
+    const firstShareShift = shareShifts[0]
+    const secondShareShift = shareShifts.find((shift) => shift.id !== firstShareShift.id)
+    expect(secondShareShift).toBeDefined()
+
+    const shareableV2Save = await handler(makeEvent('POST', {
+      action: 'saveBatchV2',
+      batchId: 'batch-v2-share-test',
+      tanggal: shareDate,
+      hasil: [{
+        rumah_sakit_id: 1,
+        dispatcher_id: dispatcher.id,
+        resolver_id: resolver.id,
+        shift_id: firstShareShift.id,
+      }],
+    }, sessionCookie))
+    expect(shareableV2Save.statusCode).toBe(200)
+    const createV2Share = await handler(makeEvent('POST', {
+      action: 'createScheduleShare',
+      version: 'v2',
+      tanggal: shareDate,
+      shiftId: firstShareShift.id,
+    }, sessionCookie))
+    expect(createV2Share.statusCode).toBe(200)
+    const v2Share = JSON.parse(createV2Share.body).result
+    expect(v2Share.expiresAt).toMatch(/T16:59:59\.999Z$/)
+    const publicV2Share = await handler(makeEvent('GET', {
+      action: 'sharedSchedule',
+      token: v2Share.token,
+    }))
+    expect(publicV2Share.statusCode).toBe(200)
+    expect(JSON.parse(publicV2Share.body).result.rows[0]).toMatchObject({
+      dispatcher_nama: dispatcher.nama,
+      resolver_nama: resolver.nama,
+      tingkat_keramaian_grup: expect.any(String),
+      shift_nama: firstShareShift.nama,
+    })
+    expect(JSON.parse(publicV2Share.body).result.rows[0]).not.toHaveProperty('dispatcher_id')
+    const deniedShareListing = await handler(makeEvent('POST', { action: 'activeScheduleShares' }))
+    expect(deniedShareListing.statusCode).toBe(401)
+    const activeShareListing = await handler(makeEvent('POST', { action: 'activeScheduleShares' }, sessionCookie))
+    expect(activeShareListing.statusCode).toBe(200)
+    const listedV2Share = JSON.parse(activeShareListing.body).result.find((share) => share.token === v2Share.token)
+    expect(listedV2Share).toMatchObject({
+      version: 'v2',
+      tanggal: shareDate,
+      shift_id: firstShareShift.id,
+      wilayah_nama: expect.any(String),
+      jumlah_rs: 1,
+    })
+    expect(listedV2Share).not.toHaveProperty('token_ciphertext')
+
+    const secondShiftSave = await handler(makeEvent('POST', {
+      action: 'saveBatchV2',
+      batchId: 'batch-v2-share-test-second-shift',
+      tanggal: shareDate,
+      hasil: [{
+        rumah_sakit_id: 1,
+        dispatcher_id: dispatcher.id,
+        resolver_id: resolver.id,
+        shift_id: secondShareShift.id,
+      }],
+    }, sessionCookie))
+    expect(secondShiftSave.statusCode).toBe(200)
+    const secondShiftShareResponse = await handler(makeEvent('POST', {
+      action: 'createScheduleShare',
+      version: 'v2',
+      tanggal: shareDate,
+      shiftId: secondShareShift.id,
+    }, sessionCookie))
+    const secondShiftShare = JSON.parse(secondShiftShareResponse.body).result
+    expect((await handler(makeEvent('GET', {
+      action: 'sharedSchedule',
+      token: v2Share.token,
+    }))).statusCode).toBe(200)
+    const publicSecondShiftShare = await handler(makeEvent('GET', {
+      action: 'sharedSchedule',
+      token: secondShiftShare.token,
+    }))
+    expect(publicSecondShiftShare.statusCode).toBe(200)
+    expect(JSON.parse(publicSecondShiftShare.body).result.rows[0].shift_nama).toBe(secondShareShift.nama)
+
+    const replacementV2Share = await handler(makeEvent('POST', {
+      action: 'createScheduleShare',
+      version: 'v2',
+      tanggal: shareDate,
+      shiftId: firstShareShift.id,
+    }, sessionCookie))
+    const revokedV2Share = await handler(makeEvent('GET', {
+      action: 'sharedSchedule',
+      token: v2Share.token,
+    }))
+    expect(revokedV2Share.statusCode).toBe(404)
+    expect((await handler(makeEvent('GET', {
+      action: 'sharedSchedule',
+      token: JSON.parse(replacementV2Share.body).result.token,
+    }))).statusCode).toBe(200)
+    expect((await handler(makeEvent('GET', {
+      action: 'sharedSchedule',
+      token: secondShiftShare.token,
+    }))).statusCode).toBe(200)
     const legacyRestore = await handler(makeEvent('POST', {
       action: 'backupImport',
       data: {
@@ -409,20 +562,86 @@ describe('Turso API authentication and data access', () => {
     const sessionResponse = await handler(makeEvent('GET', 'session', sessionCookie))
     expect(JSON.parse(sessionResponse.body).authenticated).toBe(true)
 
+    const loadShareShifts = async () => {
+      const response = await handler(makeEvent('POST', { action: 'shiftAll' }, sessionCookie))
+      return JSON.parse(response.body).result
+    }
+    let v1ShareShifts = await loadShareShifts()
+    if (!v1ShareShifts.length) {
+      await handler(makeEvent('POST', {
+        action: 'addShift',
+        nama: 'Share Shift One',
+        kode: 'SHARE1',
+        jamMulai: '',
+        jamSelesai: '',
+        aktif: 1,
+      }, sessionCookie))
+      v1ShareShifts = await loadShareShifts()
+    }
+    if (v1ShareShifts.length < 2) {
+      await handler(makeEvent('POST', {
+        action: 'addShift',
+        nama: 'Share Shift Two',
+        kode: 'SHARE2',
+        jamMulai: '',
+        jamSelesai: '',
+        aktif: 1,
+      }, sessionCookie))
+      v1ShareShifts = await loadShareShifts()
+    }
+    const firstV1Shift = v1ShareShifts[0]
+    const secondV1Shift = v1ShareShifts.find((shift) => shift.id !== firstV1Shift.id)
+
     const saveBatchResponse = await handler(makeEvent('POST', {
       action: 'saveBatch',
       batchId: 'batch-pic-test',
-      tanggal: '2026-12-02',
+      tanggal: shareDate,
       hasil: [
-        { rumah_sakit_id: 1, user_id: 1, bobot: 1 },
-        { rumah_sakit_id: 2, user_id: 2, bobot: 2 },
+        { rumah_sakit_id: 1, user_id: 1, shift_id: firstV1Shift.id, bobot: 1 },
+        { rumah_sakit_id: 2, user_id: 2, shift_id: firstV1Shift.id, bobot: 2 },
       ],
+      shiftId: firstV1Shift.id,
     }, sessionCookie))
     expect(saveBatchResponse.statusCode).toBe(200)
+    const createV1Share = await handler(makeEvent('POST', {
+      action: 'createScheduleShare',
+      version: 'v1',
+      tanggal: shareDate,
+      shiftId: firstV1Shift.id,
+    }, sessionCookie))
+    const v1Share = JSON.parse(createV1Share.body).result
+    const publicV1Share = await handler(makeEvent('GET', {
+      action: 'sharedSchedule',
+      token: v1Share.token,
+    }))
+    expect(publicV1Share.statusCode).toBe(200)
+    expect(JSON.parse(publicV1Share.body).result.rows[0]).toMatchObject({
+      support_nama: expect.any(String),
+      rumah_sakit_nama: expect.any(String),
+      iprs: expect.any(String),
+      tingkat_keramaian_grup: expect.any(String),
+      shift_nama: firstV1Shift.nama,
+    })
+    expect(JSON.parse(publicV1Share.body).result.rows[0]).not.toHaveProperty('user_id')
+    const activeV1ShareListing = await handler(makeEvent('POST', { action: 'activeScheduleShares' }, sessionCookie))
+    expect(JSON.parse(activeV1ShareListing.body).result).toContainEqual(
+      expect.objectContaining({
+        token: v1Share.token,
+        version: 'v1',
+        shift_id: firstV1Shift.id,
+      }),
+    )
+    const expiredShareAttempt = await handler(makeEvent('POST', {
+      action: 'createScheduleShare',
+      version: 'v1',
+      tanggal: new Date(Date.now() - 3 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10),
+      shiftId: firstV1Shift.id,
+    }, sessionCookie))
+    expect(expiredShareAttempt.statusCode).toBe(400)
 
     const historyResponse = await handler(makeEvent('POST', {
       action: 'history',
-      filters: { tanggal: '2026-12-02' },
+      filters: { tanggal: shareDate },
     }, sessionCookie))
     const historyRows = JSON.parse(historyResponse.body).result
     expect(historyRows).toHaveLength(2)
@@ -447,11 +666,42 @@ describe('Turso API authentication and data access', () => {
 
     const afterSwapResponse = await handler(makeEvent('POST', {
       action: 'history',
-      filters: { tanggal: '2026-12-02' },
+      filters: { tanggal: shareDate },
     }, sessionCookie))
     const afterSwapRows = JSON.parse(afterSwapResponse.body).result
     expect(afterSwapRows.find((row) => row.id === rowOne.id).user_id).toBe(2)
     expect(afterSwapRows.find((row) => row.id === rowTwo.id).user_id).toBe(3)
+
+    const secondV1ShiftSave = await handler(makeEvent('POST', {
+      action: 'saveBatch',
+      batchId: 'batch-pic-test-second-shift',
+      tanggal: shareDate,
+      hasil: [
+        { rumah_sakit_id: 1, user_id: 1, shift_id: secondV1Shift.id, bobot: 1 },
+        { rumah_sakit_id: 2, user_id: 2, shift_id: secondV1Shift.id, bobot: 2 },
+      ],
+      shiftId: secondV1Shift.id,
+    }, sessionCookie))
+    expect(secondV1ShiftSave.statusCode).toBe(200)
+    const secondV1ShareResponse = await handler(makeEvent('POST', {
+      action: 'createScheduleShare',
+      version: 'v1',
+      tanggal: shareDate,
+      shiftId: secondV1Shift.id,
+    }, sessionCookie))
+    const secondV1Share = JSON.parse(secondV1ShareResponse.body).result
+    const stillValidFirstV1Share = await handler(makeEvent('GET', {
+      action: 'sharedSchedule',
+      token: v1Share.token,
+    }))
+    expect(stillValidFirstV1Share.statusCode).toBe(200)
+    expect(JSON.parse(stillValidFirstV1Share.body).result.rows[0].shift_nama).toBe(firstV1Shift.nama)
+    const publicSecondV1Share = await handler(makeEvent('GET', {
+      action: 'sharedSchedule',
+      token: secondV1Share.token,
+    }))
+    expect(publicSecondV1Share.statusCode).toBe(200)
+    expect(JSON.parse(publicSecondV1Share.body).result.rows[0].shift_nama).toBe(secondV1Shift.nama)
 
     const logsResponse = await handler(makeEvent('POST', {
       action: 'activityLogs',

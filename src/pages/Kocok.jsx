@@ -26,6 +26,9 @@ export default function Kocok() {
   const [animating, setAnimating] = useState(false)
   const [animatingWilayah, setAnimatingWilayah] = useState(null)
   const [saving, setSaving] = useState(false)
+  const [scheduleSaved, setScheduleSaved] = useState(false)
+  const [sharing, setSharing] = useState(false)
+  const [shareUrl, setShareUrl] = useState('')
   const [swapSourceRsId, setSwapSourceRsId] = useState(null)
   const [toast, setToast] = useState('')
   const [confirmOpen, setConfirmOpen] = useState(false)
@@ -128,6 +131,8 @@ export default function Kocok() {
 
     setAnimating(true)
     setHasil(null)
+    setScheduleSaved(false)
+    setShareUrl('')
     setSwapSourceRsId(null)
     shuffleTimer.current = window.setTimeout(() => {
       try {
@@ -178,6 +183,8 @@ export default function Kocok() {
           return
         }
         setHasil((old) => [...(old ?? []).filter((h) => h.wilayah_id !== w.id), ...detail])
+        setScheduleSaved(false)
+        setShareUrl('')
         setSwapSourceRsId(null)
         notify(`Hasil kocok wilayah ${w.nama} berhasil`)
       } catch (error) {
@@ -192,9 +199,11 @@ export default function Kocok() {
     if (!hasil || saving) return
     setSaving(true)
     try {
-      await repo.saveBatch(crypto.randomUUID(), tanggal, hasil)
+      await repo.saveBatch(crypto.randomUUID(), tanggal, hasil, Number(selectedShiftId))
       refresh()
       setConfirmOpen(false)
+      setScheduleSaved(true)
+      setShareUrl('')
       notify('Hasil kocok berhasil disimpan')
     } catch (error) {
       notify(error.message)
@@ -206,10 +215,40 @@ export default function Kocok() {
   const save = async () => {
     if (!hasil || saving) return
     try {
-      if ((await repo.existingDate(tanggal)).length) setConfirmOpen(true)
+      if ((await repo.existingDate(tanggal, Number(selectedShiftId))).length) setConfirmOpen(true)
       else await executeSave()
     } catch (error) {
       notify(error.message)
+    }
+  }
+
+  const shareSchedule = async () => {
+    if (!scheduleSaved) return notify('Simpan jadwal terlebih dahulu sebelum membagikannya')
+    if (shareUrl) {
+      try {
+        await navigator.clipboard.writeText(shareUrl)
+        notify('Link jadwal berhasil disalin')
+      } catch {
+        notify('Link tersedia di kolom bawah tombol untuk disalin manual')
+      }
+      return
+    }
+
+    setSharing(true)
+    try {
+      const { token } = await repo.createScheduleShare('v1', tanggal, Number(selectedShiftId))
+      const url = `${window.location.origin}${window.location.pathname}#/bagikan/${token}`
+      setShareUrl(url)
+      try {
+        await navigator.clipboard.writeText(url)
+        notify('Link jadwal berhasil dibuat dan disalin')
+      } catch {
+        notify('Link dibuat. Salin dari kolom yang tersedia.')
+      }
+    } catch (error) {
+      notify(error.message)
+    } finally {
+      setSharing(false)
     }
   }
 
@@ -229,6 +268,8 @@ export default function Kocok() {
     setHasil((old) => (old ?? []).map((item) => (
       item.rumah_sakit_id === rumahSakitId ? { ...item, user_id: newUserId } : item
     )))
+    setScheduleSaved(false)
+    setShareUrl('')
     setSwapSourceRsId(null)
     notify('PIC jaga diperbarui')
   }
@@ -249,6 +290,8 @@ export default function Kocok() {
       if (item.rumah_sakit_id === second.rumah_sakit_id) return { ...item, user_id: first.user_id }
       return item
     }))
+    setScheduleSaved(false)
+    setShareUrl('')
     setSwapSourceRsId(null)
     notify('PIC jaga berhasil ditukar')
   }
@@ -326,7 +369,11 @@ export default function Kocok() {
       <section className="card mb-5 grid gap-5 md:grid-cols-3">
         <label>
           <span className="label">Tanggal jaga</span>
-          <input className="input" type="date" value={tanggal} onChange={(event) => setTanggal(event.target.value)} />
+          <input className="input" type="date" value={tanggal} onChange={(event) => {
+            setTanggal(event.target.value)
+            setScheduleSaved(false)
+            setShareUrl('')
+          }} />
         </label>
         <label>
           <span className="label">Jendela riwayat</span>
@@ -339,7 +386,13 @@ export default function Kocok() {
           <select
             className="input"
             value={selectedShiftId}
-            onChange={(event) => { setSelectedShiftId(event.target.value); setHasil(null); setSwapSourceRsId(null) }}
+            onChange={(event) => {
+              setSelectedShiftId(event.target.value)
+              setHasil(null)
+              setScheduleSaved(false)
+              setShareUrl('')
+              setSwapSourceRsId(null)
+            }}
           >
             <option value="">Pilih shift</option>
             {activeShifts.map((shift) => (
@@ -447,8 +500,16 @@ export default function Kocok() {
             <button className="btn-primary" onClick={save} disabled={busy}>
               {saving ? 'Menyimpan...' : 'Simpan Hasil'}
             </button>
+            {scheduleSaved && (
+              <button className="btn-secondary" type="button" onClick={shareSchedule} disabled={sharing || saving}>
+                {sharing ? 'Membuat link...' : shareUrl ? 'Salin Link' : 'Bagikan Link'}
+              </button>
+            )}
             <button className="btn-secondary" onClick={copyText} disabled={busy}>Salin untuk WhatsApp</button>
           </div>
+          {scheduleSaved && shareUrl && (
+            <input className="input mt-2 w-full" aria-label="Link jadwal untuk dibagikan" readOnly value={shareUrl} onFocus={(event) => event.target.select()} />
+          )}
         </div>
       )}
 
@@ -472,7 +533,7 @@ export default function Kocok() {
       <ConfirmDialog
         open={confirmOpen}
         title="Timpa hasil jaga?"
-        message={`Tanggal ${tanggal} sudah memiliki hasil tersimpan. Menyimpan akan menghapus batch lama pada tanggal tersebut.`}
+        message={`Tanggal ${tanggal}, shift ${shiftMap.get(Number(selectedShiftId))?.nama || '-'} sudah memiliki hasil tersimpan. Menyimpan akan mengganti jadwal pada shift ini saja.`}
         confirmText="Ya, timpa"
         destructive
         onConfirm={executeSave}

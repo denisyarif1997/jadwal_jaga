@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { useDb } from '../context/DbContext'
+import { repo } from '../db/repo'
 import './Layout.css'
 
 /* Ikon SVG inline (gantikan emoji). Titik kecil digambar sebagai path "h.01". */
@@ -50,7 +51,7 @@ const PAGES = [
   { to: '/statistik', label: 'Statistik', icon: 'chart', group: 'Laporan', tab: true },
   { to: '/laporan-bulanan', label: 'Laporan bulanan', icon: 'report', group: 'Laporan' },
   { to: '/aktivitas', label: 'Log aktivitas', short: 'Aktivitas', icon: 'activity', group: 'Sistem' },
-  { to: '/backup', label: 'Backup data', short: 'Backup', icon: 'database', group: 'Sistem' },
+  // { to: '/backup', label: 'Backup data', short: 'Backup', icon: 'database', group: 'Sistem' },
 ]
 const GROUPS = [...new Set(PAGES.map((p) => p.group))]
 
@@ -77,13 +78,45 @@ function DutyClock() {
 function QuickJump({ items, onClose, onPick }) {
   const [query, setQuery] = useState('')
   const [cursor, setCursor] = useState(0)
+  const [hospitals, setHospitals] = useState([])
+  const [hospitalLoading, setHospitalLoading] = useState(true)
+  const [hospitalError, setHospitalError] = useState('')
   const inputRef = useRef(null)
 
   const results = useMemo(() => {
     const q = query.trim().toLowerCase()
-    return q ? items.filter((i) => i.label.toLowerCase().includes(q) || i.group.toLowerCase().includes(q)) : items
-  }, [items, query])
+    const pageResults = q
+      ? items.filter((i) => i.label.toLowerCase().includes(q) || i.group.toLowerCase().includes(q))
+      : items
+    const hospitalResults = q
+      ? hospitals
+        .filter((hospital) => String(hospital.nama || '').toLowerCase().includes(q))
+        .slice(0, 20)
+        .map((hospital) => ({
+          type: 'hospital',
+          id: hospital.id,
+          label: hospital.nama,
+          group: 'Rumah sakit',
+          icon: 'hospital',
+        }))
+      : []
+    return [...pageResults, ...hospitalResults]
+  }, [hospitals, items, query])
 
+  useEffect(() => {
+    let alive = true
+    repo.rumahSakit()
+      .then((rows) => {
+        if (alive) setHospitals(rows)
+      })
+      .catch((error) => {
+        if (alive) setHospitalError(error.message)
+      })
+      .finally(() => {
+        if (alive) setHospitalLoading(false)
+      })
+    return () => { alive = false }
+  }, [])
   useEffect(() => inputRef.current?.focus(), [])
   useEffect(() => setCursor(0), [query])
 
@@ -96,15 +129,17 @@ function QuickJump({ items, onClose, onPick }) {
 
   return (
     <div className="dw-scrim" onMouseDown={onClose}>
-      <div className="dw-palette" role="dialog" aria-modal="true" aria-label="Pindah halaman" onMouseDown={(e) => e.stopPropagation()} onKeyDown={onKeyDown}>
+      <div className="dw-palette" role="dialog" aria-modal="true" aria-label="Cari halaman atau rumah sakit" onMouseDown={(e) => e.stopPropagation()} onKeyDown={onKeyDown}>
         <div className="dw-palette-input">
           <Icon name="search" />
-          <input ref={inputRef} value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Ketik nama halaman" aria-label="Cari halaman" />
+          <input ref={inputRef} value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Ketik nama halaman atau rumah sakit" aria-label="Cari halaman atau rumah sakit" />
         </div>
         <div className="dw-results">
-          {results.length === 0 && <p className="dw-empty">Tidak ada halaman bernama “{query}”.</p>}
+          {query.trim() && hospitalError && <p className="dw-empty" role="alert">Daftar rumah sakit gagal dimuat: {hospitalError}</p>}
+          {query.trim() && hospitalLoading && <p className="dw-empty">Memuat daftar rumah sakit...</p>}
+          {results.length === 0 && !hospitalLoading && !hospitalError && <p className="dw-empty">Tidak ada halaman atau rumah sakit yang cocok dengan “{query}”.</p>}
           {results.map((item, i) => (
-            <button key={item.to} className={`dw-result ${i === cursor ? 'is-on' : ''}`} onMouseEnter={() => setCursor(i)} onClick={() => onPick(item)}>
+            <button key={item.type === 'hospital' ? `hospital-${item.id}` : `page-${item.to}`} className={`dw-result ${i === cursor ? 'is-on' : ''}`} onMouseEnter={() => setCursor(i)} onClick={() => onPick(item)}>
               <Icon name={item.icon} />
               {item.label}
               <small>{item.group}</small>
@@ -200,7 +235,7 @@ export default function Layout() {
           <div className="dw-logo">DW</div>
           <div className="dw-brand-text">
             <div className="dw-brand-name">Deni-Workspace</div>
-            <div className="dw-brand-sub">Jadwal jaga support</div>
+            {/* <div className="dw-brand-sub">Jadwal jaga support</div> */}
           </div>
         </div>
 
@@ -220,7 +255,7 @@ export default function Layout() {
 
         <div className="dw-db">
           <i aria-hidden="true" />
-          <span>Database Turso</span>
+          <span>Database Turso Aktif</span>
         </div>
       </aside>
 
@@ -236,9 +271,9 @@ export default function Layout() {
 
           <div className="dw-spacer" />
 
-          <button className="dw-find" type="button" onClick={() => setJumpOpen(true)} aria-label="Pindah halaman">
+          <button className="dw-find" type="button" onClick={() => setJumpOpen(true)} aria-label="Cari halaman atau rumah sakit">
             <Icon name="search" />
-            <span>Pindah ke halaman…</span>
+            <span>Cari halaman / RS…</span>
             <kbd>Ctrl K</kbd>
           </button>
           <button
@@ -312,7 +347,14 @@ export default function Layout() {
         <QuickJump
           items={PAGES}
           onClose={() => setJumpOpen(false)}
-          onPick={(p) => { setJumpOpen(false); navigate(p.to) }}
+          onPick={(item) => {
+            setJumpOpen(false)
+            if (item.type === 'hospital') {
+              navigate(`/rumah-sakit?search=${encodeURIComponent(item.label)}`)
+            } else {
+              navigate(item.to)
+            }
+          }}
         />
       )}
     </div>

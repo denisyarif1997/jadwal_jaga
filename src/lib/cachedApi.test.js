@@ -63,6 +63,15 @@ describe('cachedCallApi fallback', () => {
     expect(cacheGetEntry).not.toHaveBeenCalled()
   })
 
+  it('does not cache active share links containing bearer tokens', async () => {
+    const links = [{ token: 'private-share-token' }]
+    callApi.mockResolvedValue(links)
+
+    await expect(cachedCallApi('activeScheduleShares', {}, { skipCache: true })).resolves.toBe(links)
+    expect(cacheGetEntry).not.toHaveBeenCalled()
+    expect(cacheSet).not.toHaveBeenCalled()
+  })
+
   it('invalidates kendala notes after importing a backup', async () => {
     callApi.mockResolvedValue({ imported: true })
 
