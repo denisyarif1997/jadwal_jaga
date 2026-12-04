@@ -121,6 +121,7 @@ export default function Layout() {
   const [collapsed, setCollapsed] = useState(() => {
     try { return localStorage.getItem('dw-sidebar') === '1' } catch { return false }
   })
+  const [sidebarHovered, setSidebarHovered] = useState(false)
   const [jumpOpen, setJumpOpen] = useState(false)
   const [sheetOpen, setSheetOpen] = useState(false)
 
@@ -172,10 +173,16 @@ export default function Layout() {
   const onMoreTab = !tabs.some((t) => t.to === root)
 
   const linkClass = ({ isActive }) => `dw-link ${isActive ? 'is-active' : ''}`
+  const isCollapsed = collapsed && !sidebarHovered
 
   return (
-    <div className={`dw-app ${collapsed ? 'is-collapsed' : ''}`}>
-      <aside className="dw-side" aria-label="Navigasi utama">
+    <div className={`dw-app ${isCollapsed ? 'is-collapsed' : ''}`}>
+      <aside
+        className="dw-side"
+        aria-label="Navigasi utama"
+        onMouseEnter={() => { if (collapsed) setSidebarHovered(true) }}
+        onMouseLeave={() => setSidebarHovered(false)}
+      >
         <div className="dw-brand">
           <div className="dw-logo">DW</div>
           <div className="dw-brand-text">
