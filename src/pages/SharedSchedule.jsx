@@ -112,8 +112,9 @@ export default function SharedSchedule() {
                           target="_blank"
                           rel="noopener noreferrer"
                           className="font-medium text-primary-600 underline underline-offset-2 hover:text-primary-700"
+                          aria-label={`Buka IPRS rumah sakit ${row.rumah_sakit_nama}`}
                         >
-                          {row.iprs}
+                          Buka Link Rs
                         </a>
                       ) : row.iprs}
                     </p>
