@@ -224,6 +224,62 @@ describe('Turso API authentication and data access', () => {
     }, sessionCookie))
     expect(updateBookmarkResponse.statusCode).toBe(200)
 
+    const addKendalaResponse = await handler(makeEvent('POST', {
+      action: 'addKendalaRS',
+      rumah_sakit_id: 1,
+      no_ticket: 'INC-2026-001',
+      judul: 'Koneksi SIMRS terputus',
+      deskripsi: 'Sudah koordinasi dengan tim jaringan',
+      status: 'diproses',
+      prioritas: 'tinggi',
+      tanggal_tindak_lanjut: '2026-12-10',
+      pinned: true,
+    }, sessionCookie))
+    expect(addKendalaResponse.statusCode).toBe(200)
+
+    const invalidKendalaResponse = await handler(makeEvent('POST', {
+      action: 'addKendalaRS',
+      rumah_sakit_id: 1,
+      no_ticket: '',
+      judul: 'Kendala dengan tanggal tidak valid',
+      tanggal_tindak_lanjut: '2026-02-30',
+    }, sessionCookie))
+    expect(invalidKendalaResponse.statusCode).toBe(400)
+
+    const kendalaResponse = await handler(makeEvent('POST', { action: 'kendalaRS' }, sessionCookie))
+    const kendalaRows = JSON.parse(kendalaResponse.body).result
+    expect(kendalaRows).toHaveLength(1)
+    expect(kendalaRows[0]).toMatchObject({
+      no_ticket: 'INC-2026-001',
+      judul: 'Koneksi SIMRS terputus',
+      status: 'diproses',
+      prioritas: 'tinggi',
+      pinned: 1,
+      rs_nama: 'RS Harapan Bunda',
+    })
+
+    const updateKendalaResponse = await handler(makeEvent('POST', {
+      action: 'updateKendalaRS',
+      id: kendalaRows[0].id,
+      rumah_sakit_id: kendalaRows[0].rumah_sakit_id,
+      no_ticket: 'INC-2026-001',
+      judul: 'Koneksi SIMRS dipantau',
+      deskripsi: 'Menunggu konfirmasi rumah sakit',
+      status: 'selesai',
+      prioritas: 'sedang',
+      tanggal_tindak_lanjut: '',
+      pinned: false,
+    }, sessionCookie))
+    expect(updateKendalaResponse.statusCode).toBe(200)
+
+    const updatedKendalaResponse = await handler(makeEvent('POST', { action: 'kendalaRS' }, sessionCookie))
+    expect(JSON.parse(updatedKendalaResponse.body).result[0]).toMatchObject({
+      no_ticket: 'INC-2026-001',
+      judul: 'Koneksi SIMRS dipantau',
+      status: 'selesai',
+      pinned: 0,
+    })
+
     const duplicateRoleV2Response = await handler(makeEvent('POST', {
       action: 'saveBatchV2',
       batchId: 'batch-v2-duplicate-test',
@@ -268,21 +324,29 @@ describe('Turso API authentication and data access', () => {
 
     const backupResponse = await handler(makeEvent('POST', { action: 'backupExport' }, sessionCookie))
     const backup = JSON.parse(backupResponse.body).result
-    expect(backup.version).toBe(3)
+    expect(backup.version).toBe(4)
     expect(backup.tables.user).toHaveLength(8)
     expect(backup.tables.user.find((user) => user.id === dispatcher.id).login_account_id).toBe(accountRows[0].id)
     expect(backup.tables.jadwal_jaga_v2).toHaveLength(1)
     expect(backup.tables.akun_login).toHaveLength(1)
     expect(backup.tables.jabatan).toHaveLength(1)
     expect(backup.tables.bookmark).toHaveLength(1)
+    expect(backup.tables.kendala_rs).toHaveLength(1)
 
     const deleteBookmarkResponse = await handler(makeEvent('POST', {
       action: 'deleteBookmark',
       id: bookmarkRows[0].id,
     }, sessionCookie))
     expect(deleteBookmarkResponse.statusCode).toBe(200)
+    const deleteKendalaResponse = await handler(makeEvent('POST', {
+      action: 'deleteKendalaRS',
+      id: kendalaRows[0].id,
+    }, sessionCookie))
+    expect(deleteKendalaResponse.statusCode).toBe(200)
     const afterDeleteBookmarks = await handler(makeEvent('POST', { action: 'bookmarks' }, sessionCookie))
     expect(JSON.parse(afterDeleteBookmarks.body).result).toHaveLength(0)
+    const afterDeleteKendala = await handler(makeEvent('POST', { action: 'kendalaRS' }, sessionCookie))
+    expect(JSON.parse(afterDeleteKendala.body).result).toHaveLength(0)
 
     const restoreResponse = await handler(makeEvent('POST', {
       action: 'backupImport',
@@ -291,6 +355,12 @@ describe('Turso API authentication and data access', () => {
     expect(restoreResponse.statusCode).toBe(200)
     const restoredBookmarks = await handler(makeEvent('POST', { action: 'bookmarks' }, sessionCookie))
     expect(JSON.parse(restoredBookmarks.body).result).toHaveLength(1)
+    const restoredKendala = await handler(makeEvent('POST', { action: 'kendalaRS' }, sessionCookie))
+    expect(JSON.parse(restoredKendala.body).result[0]).toMatchObject({
+      no_ticket: 'INC-2026-001',
+      judul: 'Koneksi SIMRS dipantau',
+      status: 'selesai',
+    })
     const restoredAccounts = await handler(makeEvent('POST', { action: 'loginAccounts' }, sessionCookie))
     expect(JSON.parse(restoredAccounts.body).result).toHaveLength(1)
     const restoredUsers = await handler(makeEvent('POST', { action: 'users' }, sessionCookie))
@@ -317,6 +387,8 @@ describe('Turso API authentication and data access', () => {
       },
     }, sessionCookie))
     expect(legacyRestore.statusCode).toBe(200)
+    const legacyKendala = await handler(makeEvent('POST', { action: 'kendalaRS' }, sessionCookie))
+    expect(JSON.parse(legacyKendala.body).result).toHaveLength(0)
     const restoredLegacyUsers = await handler(makeEvent('POST', { action: 'users' }, sessionCookie))
     expect(JSON.parse(restoredLegacyUsers.body).result.every((user) => user.role === 'support')).toBe(true)
     const preservedAccounts = await handler(makeEvent('POST', { action: 'loginAccounts' }, sessionCookie))

@@ -84,6 +84,19 @@ const schema = [
     deskripsi TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
   )`,
+  `CREATE TABLE IF NOT EXISTS kendala_rs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    rumah_sakit_id INTEGER NOT NULL REFERENCES rumah_sakit(id) ON DELETE CASCADE,
+    no_ticket TEXT NOT NULL DEFAULT '',
+    judul TEXT NOT NULL,
+    deskripsi TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'baru' CHECK(status IN ('baru','diproses','selesai')),
+    prioritas TEXT NOT NULL DEFAULT 'sedang' CHECK(prioritas IN ('rendah','sedang','tinggi')),
+    tanggal_tindak_lanjut TEXT,
+    pinned INTEGER NOT NULL DEFAULT 0 CHECK(pinned IN (0,1)),
+    created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+    updated_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+  )`,
   `CREATE TABLE IF NOT EXISTS log_aktivitas (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     actor_nama TEXT NOT NULL,
@@ -97,6 +110,7 @@ const schema = [
   'CREATE INDEX IF NOT EXISTS idx_jaga_user ON nama_support_jaga(user_id)',
   'CREATE INDEX IF NOT EXISTS idx_jaga_rs ON nama_support_jaga(rumah_sakit_id)',
   'CREATE INDEX IF NOT EXISTS idx_jaga_v2_tanggal ON jadwal_jaga_v2(tanggal)',
+  'CREATE INDEX IF NOT EXISTS idx_kendala_rs_status ON kendala_rs(status,pinned,tanggal_tindak_lanjut)',
   'CREATE INDEX IF NOT EXISTS idx_log_created ON log_aktivitas(created_at DESC, id DESC)',
 ]
 
@@ -704,6 +718,111 @@ async function deleteBookmark(idValue) {
   return { deleted: true }
 }
 
+function validateKendalaRSInput(input) {
+  const rumahSakitId = Number(input.rumah_sakit_id)
+  if (!Number.isInteger(rumahSakitId) || rumahSakitId < 1) throw badRequest('Rumah sakit wajib dipilih')
+  const judul = requiredText(input.judul, 'Judul kendala', 150)
+  const noTicket = optionalText(input.no_ticket, 'No. ticket', 100)
+  const deskripsi = optionalText(input.deskripsi, 'Catatan', 2000)
+  const status = input.status || 'baru'
+  if (!['baru', 'diproses', 'selesai'].includes(status)) throw badRequest('Status kendala tidak valid')
+  const prioritas = input.prioritas || 'sedang'
+  if (!['rendah', 'sedang', 'tinggi'].includes(prioritas)) throw badRequest('Prioritas kendala tidak valid')
+  const tanggalTindakLanjut = optionalText(input.tanggal_tindak_lanjut, 'Tanggal tindak lanjut', 10)
+  if (tanggalTindakLanjut) {
+    const parsedDate = Date.parse(`${tanggalTindakLanjut}T00:00:00.000Z`)
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(tanggalTindakLanjut)
+      || !Number.isFinite(parsedDate)
+      || new Date(parsedDate).toISOString().slice(0, 10) !== tanggalTindakLanjut) {
+      throw badRequest('Tanggal tindak lanjut tidak valid')
+    }
+  }
+  let pinned
+  if (input.pinned === true || input.pinned === 1) pinned = 1
+  else if (input.pinned === false || input.pinned === 0 || input.pinned === undefined) pinned = 0
+  else throw badRequest('Status pin tidak valid')
+  return {
+    rumahSakitId,
+    noTicket,
+    judul,
+    deskripsi,
+    status,
+    prioritas,
+    tanggalTindakLanjut: tanggalTindakLanjut || null,
+    pinned,
+  }
+}
+
+async function validateKendalaRumahSakit(id) {
+  const rows = await execute('SELECT id FROM rumah_sakit WHERE id=?', [id])
+  if (!rows.length) throw badRequest('Rumah sakit tidak ditemukan')
+}
+
+async function listKendalaRS() {
+  return execute(`SELECT k.*,r.nama AS rs_nama,r.iprs
+    FROM kendala_rs k
+    JOIN rumah_sakit r ON r.id=k.rumah_sakit_id
+    ORDER BY k.pinned DESC,
+      CASE k.status WHEN 'selesai' THEN 1 ELSE 0 END,
+      CASE WHEN k.tanggal_tindak_lanjut IS NULL THEN 1 ELSE 0 END,
+      k.tanggal_tindak_lanjut ASC,k.updated_at DESC,k.id DESC`)
+}
+
+async function addKendalaRS(input) {
+  const kendala = validateKendalaRSInput(input)
+  await validateKendalaRumahSakit(kendala.rumahSakitId)
+  await execute(
+    `INSERT INTO kendala_rs
+      (rumah_sakit_id,no_ticket,judul,deskripsi,status,prioritas,tanggal_tindak_lanjut,pinned)
+      VALUES(?,?,?,?,?,?,?,?)`,
+    [
+      kendala.rumahSakitId,
+      kendala.noTicket,
+      kendala.judul,
+      kendala.deskripsi,
+      kendala.status,
+      kendala.prioritas,
+      kendala.tanggalTindakLanjut,
+      kendala.pinned,
+    ],
+  )
+  return { saved: true }
+}
+
+async function updateKendalaRS(input) {
+  const id = Number(input.id)
+  if (!Number.isInteger(id) || id < 1) throw badRequest('Catatan kendala tidak valid')
+  const kendala = validateKendalaRSInput(input)
+  await validateKendalaRumahSakit(kendala.rumahSakitId)
+  const existing = await execute('SELECT id FROM kendala_rs WHERE id=?', [id])
+  if (!existing.length) throw Object.assign(new Error('Catatan kendala tidak ditemukan'), { statusCode: 404 })
+  await execute(
+    `UPDATE kendala_rs SET rumah_sakit_id=?,no_ticket=?,judul=?,deskripsi=?,status=?,prioritas=?,
+      tanggal_tindak_lanjut=?,pinned=?,updated_at=datetime('now','localtime') WHERE id=?`,
+    [
+      kendala.rumahSakitId,
+      kendala.noTicket,
+      kendala.judul,
+      kendala.deskripsi,
+      kendala.status,
+      kendala.prioritas,
+      kendala.tanggalTindakLanjut,
+      kendala.pinned,
+      id,
+    ],
+  )
+  return { saved: true }
+}
+
+async function deleteKendalaRS(idValue) {
+  const id = Number(idValue)
+  if (!Number.isInteger(id) || id < 1) throw badRequest('Catatan kendala tidak valid')
+  const existing = await execute('SELECT id FROM kendala_rs WHERE id=?', [id])
+  if (!existing.length) throw Object.assign(new Error('Catatan kendala tidak ditemukan'), { statusCode: 404 })
+  await execute('DELETE FROM kendala_rs WHERE id=?', [id])
+  return { deleted: true }
+}
+
 function buildActivityEntry(action, input, result) {
   switch (action) {
     case 'addRS':
@@ -754,6 +873,12 @@ function buildActivityEntry(action, input, result) {
       return { kategori: 'Bookmark', aksi: 'Ubah bookmark', detail: `${input.nama} (${input.url})` }
     case 'deleteBookmark':
       return { kategori: 'Bookmark', aksi: 'Hapus bookmark', detail: `ID #${input.id}` }
+    case 'addKendalaRS':
+      return { kategori: 'Kendala RS', aksi: 'Tambah catatan kendala', detail: `${input.no_ticket ? `Ticket ${input.no_ticket} - ` : ''}${input.judul}` }
+    case 'updateKendalaRS':
+      return { kategori: 'Kendala RS', aksi: 'Ubah catatan kendala', detail: `${input.no_ticket ? `Ticket ${input.no_ticket} - ` : ''}${input.judul}` }
+    case 'deleteKendalaRS':
+      return { kategori: 'Kendala RS', aksi: 'Hapus catatan kendala', detail: `ID #${input.id}` }
     case 'saveBatch':
       return { kategori: 'Jadwal', aksi: 'Simpan jadwal', detail: `Tanggal ${input.tanggal} (${result?.saved ?? 0} RS)` }
     case 'saveBatchV2':
@@ -807,10 +932,10 @@ async function listActivityLogs(filters = {}) {
 
 async function backupExport() {
   const tables = {}
-  for (const table of ['jabatan', 'akun_login', 'wilayah', 'shift', 'user', 'rumah_sakit', 'nama_support_jaga', 'jadwal_jaga_v2', 'bookmark', 'log_aktivitas']) {
+  for (const table of ['jabatan', 'akun_login', 'wilayah', 'shift', 'user', 'rumah_sakit', 'nama_support_jaga', 'jadwal_jaga_v2', 'bookmark', 'kendala_rs', 'log_aktivitas']) {
     tables[table] = await execute(`SELECT * FROM ${table} ORDER BY id`)
   }
-  return { version: 3, tables }
+  return { version: 4, tables }
 }
 
 async function backupImport(data) {
@@ -819,19 +944,24 @@ async function backupImport(data) {
   const isVersion1 = data?.version === 1
   const isVersion2 = data?.version === 2
   const isVersion3 = data?.version === 3 && Array.isArray(data?.tables?.jadwal_jaga_v2)
+  const isVersion4 = data?.version === 4
+    && Array.isArray(data?.tables?.jadwal_jaga_v2)
+    && Array.isArray(data?.tables?.kendala_rs)
   const hasAccountTables = Array.isArray(data?.tables?.jabatan) && Array.isArray(data?.tables?.akun_login)
-  if ((!isVersion1 && !isVersion2 && !isVersion3) || !hasCoreTables || ((isVersion2 || isVersion3) && !hasAccountTables)) {
+  if ((!isVersion1 && !isVersion2 && !isVersion3 && !isVersion4)
+    || !hasCoreTables
+    || ((isVersion2 || isVersion3 || isVersion4) && !hasAccountTables)) {
     throw new Error('File backup deni-workspace tidak valid')
   }
   await transaction(async (tx) => {
-    for (const table of ['jadwal_jaga_v2', 'nama_support_jaga', 'rumah_sakit', 'user', 'wilayah', 'shift']) {
+    for (const table of ['jadwal_jaga_v2', 'nama_support_jaga', 'kendala_rs', 'rumah_sakit', 'user', 'wilayah', 'shift']) {
       await tx.execute({ sql: `DELETE FROM ${table}` })
     }
-    if (isVersion2 || isVersion3) {
+    if (isVersion2 || isVersion3 || isVersion4) {
       await tx.execute({ sql: 'DELETE FROM akun_login' })
       await tx.execute({ sql: 'DELETE FROM jabatan' })
     }
-    if (isVersion2 || isVersion3) {
+    if (isVersion2 || isVersion3 || isVersion4) {
       for (const row of data.tables.jabatan) {
         await tx.execute({
           sql: 'INSERT INTO jabatan(id,nama,created_at) VALUES(?,?,?)',
@@ -880,7 +1010,7 @@ async function backupImport(data) {
         args: [row.id, row.nama, row.iprs, row.tingkat_keramaian_grup, row.wilayah_id, row.aktif, row.created_at],
       })
     }
-    if (isVersion3) {
+    if (isVersion3 || isVersion4) {
       for (const row of data.tables.jadwal_jaga_v2) {
         await tx.execute({
           sql: `INSERT INTO jadwal_jaga_v2
@@ -905,6 +1035,28 @@ async function backupImport(data) {
         })
       }
     }
+    if (isVersion4) {
+      for (const row of data.tables.kendala_rs) {
+        await tx.execute({
+          sql: `INSERT INTO kendala_rs
+            (id,rumah_sakit_id,no_ticket,judul,deskripsi,status,prioritas,tanggal_tindak_lanjut,pinned,created_at,updated_at)
+            VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
+          args: [
+            row.id,
+            row.rumah_sakit_id,
+            row.no_ticket ?? '',
+            row.judul,
+            row.deskripsi ?? '',
+            row.status || 'baru',
+            row.prioritas || 'sedang',
+            row.tanggal_tindak_lanjut || null,
+            row.pinned ? 1 : 0,
+            row.created_at,
+            row.updated_at || row.created_at,
+          ],
+        })
+      }
+    }
     if (Array.isArray(data.tables.log_aktivitas)) {
       await tx.execute({ sql: 'DELETE FROM log_aktivitas' })
       for (const row of data.tables.log_aktivitas) {
@@ -920,10 +1072,10 @@ async function backupImport(data) {
 
 async function resetData() {
   await transaction(async (tx) => {
-    for (const table of ['jadwal_jaga_v2', 'nama_support_jaga', 'rumah_sakit', 'user', 'wilayah', 'shift']) {
+    for (const table of ['jadwal_jaga_v2', 'nama_support_jaga', 'kendala_rs', 'rumah_sakit', 'user', 'wilayah', 'shift']) {
       await tx.execute({ sql: `DELETE FROM ${table}` })
     }
-    await tx.execute({ sql: "DELETE FROM sqlite_sequence WHERE name IN ('jadwal_jaga_v2','nama_support_jaga','rumah_sakit','user','wilayah','shift')" })
+    await tx.execute({ sql: "DELETE FROM sqlite_sequence WHERE name IN ('jadwal_jaga_v2','nama_support_jaga','kendala_rs','rumah_sakit','user','wilayah','shift')" })
     for (const nama of ['Wilayah 1', 'Wilayah 2', 'Wilayah 3', 'Wilayah 4']) {
       await tx.execute({ sql: 'INSERT INTO wilayah(nama,aktif) VALUES(?,1)', args: [nama] })
     }
@@ -1023,6 +1175,10 @@ async function dispatch(action, input) {
     case 'addBookmark': return addBookmark(input)
     case 'updateBookmark': return updateBookmark(input)
     case 'deleteBookmark': return deleteBookmark(input.id)
+    case 'kendalaRS': return listKendalaRS()
+    case 'addKendalaRS': return addKendalaRS(input)
+    case 'updateKendalaRS': return updateKendalaRS(input)
+    case 'deleteKendalaRS': return deleteKendalaRS(input.id)
     case 'activeSupport':
       return execute(`SELECT u.id,u.nama,u.no_hp,u.wilayah_id,'support' AS role,u.aktif,u.created_at,
           w.nama AS wilayah_nama FROM user u

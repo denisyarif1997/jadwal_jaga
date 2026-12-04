@@ -17,6 +17,7 @@ const READ_ACTIONS = new Set([
   'shift',
   'shiftAll',
   'bookmarks',
+  'kendalaRS',
   'activeSupport',
   'historyWindow',
   'existingDate',
@@ -46,10 +47,10 @@ const WRITE_INVALIDATE = {
   addJabatan: ['jabatan:{}'],
   updateJabatan: ['jabatan:{}'],
   deleteJabatan: ['jabatan:{}'],
-  addRS: ['rumahSakit:{}', 'activeRS:{}'],
-  updateRS: ['rumahSakit:{}', 'activeRS:{}'],
-  deleteRS: ['rumahSakit:{}', 'activeRS:{}'],
-  importRS: ['rumahSakit:{}', 'activeRS:{}'],
+  addRS: ['rumahSakit:{}', 'activeRS:{}', 'kendalaRS:{}'],
+  updateRS: ['rumahSakit:{}', 'activeRS:{}', 'kendalaRS:{}'],
+  deleteRS: ['rumahSakit:{}', 'activeRS:{}', 'kendalaRS:{}'],
+  importRS: ['rumahSakit:{}', 'activeRS:{}', 'kendalaRS:{}'],
   addWilayah: ['wilayah:{}', 'wilayahAll:{}'],
   updateWilayah: ['wilayah:{}', 'wilayahAll:{}'],
   deleteWilayah: ['wilayah:{}', 'wilayahAll:{}'],
@@ -59,6 +60,11 @@ const WRITE_INVALIDATE = {
   addBookmark: ['bookmarks:{}'],
   updateBookmark: ['bookmarks:{}'],
   deleteBookmark: ['bookmarks:{}'],
+  addKendalaRS: ['kendalaRS:{}', 'activityLogs:{}'],
+  updateKendalaRS: ['kendalaRS:{}', 'activityLogs:{}'],
+  deleteKendalaRS: ['kendalaRS:{}', 'activityLogs:{}'],
+  backupImport: ['kendalaRS:{}'],
+  resetData: ['kendalaRS:{}'],
   saveBatch: [
     'history:{}',
     'activityLogs:{}',
@@ -95,7 +101,8 @@ function ttlFor(action) {
     action === 'historyWindow' ||
     action === 'history' ||
     action === 'existingDate' ||
-    action === 'activityLogs'
+    action === 'activityLogs' ||
+    action === 'kendalaRS'
   ) {
     return TTL_DYNAMIC
   }
@@ -125,7 +132,10 @@ export async function cachedCallApi(action, payload = {}, options = {}) {
 
   // Auth dan aksi on-demand tidak di-cache
   if (SKIP_CACHE_ACTIONS.has(action) || skipCache || forceRefresh) {
-    return callApi(action, payload)
+    const result = await callApi(action, payload)
+    const keys = WRITE_INVALIDATE[action]
+    if (keys && keys.length) await cacheDelMany(keys)
+    return result
   }
 
   const isRead = READ_ACTIONS.has(action)

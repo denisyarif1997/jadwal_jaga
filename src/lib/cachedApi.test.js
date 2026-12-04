@@ -62,4 +62,13 @@ describe('cachedCallApi fallback', () => {
     await expect(cachedCallApi('addUser', { nama: 'User' })).rejects.toBe(error)
     expect(cacheGetEntry).not.toHaveBeenCalled()
   })
+
+  it('invalidates kendala notes after importing a backup', async () => {
+    callApi.mockResolvedValue({ imported: true })
+
+    await expect(cachedCallApi('backupImport', { data: {} }, { skipCache: true }))
+      .resolves.toEqual({ imported: true })
+
+    expect(cacheDelMany).toHaveBeenCalledWith(['kendalaRS:{}'])
+  })
 })

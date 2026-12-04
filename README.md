@@ -21,6 +21,8 @@ Login admin awal tetap memakai `ADMIN_USERNAME` dan `ADMIN_PASSWORD`. Setelah ma
 
 Menu **Kocok Jaga V2** membuat pasangan Dispatcher dan Resolver secara terpisah untuk setiap rumah sakit, dibatasi oleh wilayah petugas. Jadwal V2 disimpan terpisah dari jadwal lama dan dapat disalin ke WhatsApp. Penggantian jadwal V2 pada tanggal yang sama tidak mengubah jadwal versi lama. Cookie sesi bersifat HttpOnly, Secure, dan SameSite.
 
+Menu **Kendala RS** menyimpan catatan operasional per rumah sakit, termasuk nomor ticket, status, prioritas, dan tanggal tindak lanjut. Catatan dibagikan di database bersama dan ikut dalam file backup.
+
 ## Memindahkan data dari versi lama
 
 Data versi lama tersimpan di browser yang menggunakannya. Setelah deploy versi Turso:

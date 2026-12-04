@@ -54,10 +54,24 @@ CREATE TABLE IF NOT EXISTS jadwal_jaga_v2 (
   shift_id INTEGER REFERENCES shift(id) ON DELETE SET NULL,
   created_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
 );
+CREATE TABLE IF NOT EXISTS kendala_rs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  rumah_sakit_id INTEGER NOT NULL REFERENCES rumah_sakit(id) ON DELETE CASCADE,
+  no_ticket TEXT NOT NULL DEFAULT '',
+  judul TEXT NOT NULL,
+  deskripsi TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'baru' CHECK(status IN ('baru','diproses','selesai')),
+  prioritas TEXT NOT NULL DEFAULT 'sedang' CHECK(prioritas IN ('rendah','sedang','tinggi')),
+  tanggal_tindak_lanjut TEXT,
+  pinned INTEGER NOT NULL DEFAULT 0 CHECK(pinned IN (0,1)),
+  created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+);
 CREATE INDEX IF NOT EXISTS idx_jaga_tanggal ON nama_support_jaga(tanggal);
 CREATE INDEX IF NOT EXISTS idx_jaga_user ON nama_support_jaga(user_id);
 CREATE INDEX IF NOT EXISTS idx_jaga_rs ON nama_support_jaga(rumah_sakit_id);
 CREATE INDEX IF NOT EXISTS idx_jaga_v2_tanggal ON jadwal_jaga_v2(tanggal);
+CREATE INDEX IF NOT EXISTS idx_kendala_rs_status ON kendala_rs(status,pinned,tanggal_tindak_lanjut);
 `
 
 export function migrate(db) {
