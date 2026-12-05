@@ -43,7 +43,9 @@ async function request(action, payload, method = 'POST') {
       if (response.status === 401 && !['login', 'session'].includes(action)) {
         window.dispatchEvent(new Event('auth-expired'))
       }
-      throw new Error(result.error || `Permintaan gagal (${response.status})`)
+      const error = new Error(result.error || `Permintaan gagal (${response.status})`)
+      error.status = response.status
+      throw error
     }
     if (['session', 'login', 'logout'].includes(action) && typeof result.authenticated !== 'boolean') {
       throw new Error('Respons autentikasi server tidak valid.')

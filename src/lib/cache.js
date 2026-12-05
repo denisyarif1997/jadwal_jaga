@@ -1,4 +1,4 @@
-import { get, set, del, clear } from 'idb-keyval'
+import { get, set, del, clear, keys } from 'idb-keyval'
 
 const PREFIX = 'jaga-cache:'
 
@@ -54,6 +54,15 @@ export async function cacheDel(key) {
  */
 export async function cacheDelMany(keys) {
   await Promise.all(keys.map((key) => del(namespacedKey(key))))
+}
+
+export async function cacheDelPrefix(prefix) {
+  const cachedKeys = await keys()
+  await Promise.all(
+    cachedKeys
+      .filter((key) => typeof key === 'string' && key.startsWith(namespacedKey(prefix)))
+      .map((key) => del(key)),
+  )
 }
 
 /**

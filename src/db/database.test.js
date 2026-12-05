@@ -35,7 +35,10 @@ describe('request loading tracking', () => {
       status: 500,
       json: async () => ({ error: 'Server error' }),
     })
-    await expect(postPromise).rejects.toThrow('Server error')
+    await expect(postPromise).rejects.toMatchObject({
+      message: 'Server error',
+      status: 500,
+    })
     expect(getPendingRequests()).toBe(0)
     expect(counts).toEqual([1, 0, 1, 0])
 

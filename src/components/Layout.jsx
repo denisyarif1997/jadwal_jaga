@@ -46,10 +46,11 @@ const PAGES = [
   { to: '/user', label: 'User support', icon: 'users', group: 'Data master' },
   { to: '/manajemen-user', label: 'Manajemen user', icon: 'shield', group: 'Data master' },
   { to: '/bookmark', label: 'Bookmark', icon: 'bookmark', group: 'Data master' },
-  { to: '/kendala-rs', label: 'Kendala RS', icon: 'note', group: 'Operasional' },
+  { to: '/kendala-rs', label: 'Kendala / Operan Shift', icon: 'note', group: 'Operasional' },
   { to: '/riwayat', label: 'Riwayat jaga', short: 'Riwayat', icon: 'history', group: 'Laporan', tab: true },
   { to: '/statistik', label: 'Statistik', icon: 'chart', group: 'Laporan', tab: true },
   { to: '/laporan-bulanan', label: 'Laporan bulanan', icon: 'report', group: 'Laporan' },
+  { to: '/laporan-dispatcher-resolver', label: 'Laporan D/R', icon: 'report', group: 'Laporan' },
   { to: '/aktivitas', label: 'Log aktivitas', short: 'Aktivitas', icon: 'activity', group: 'Sistem' },
   // { to: '/backup', label: 'Backup data', short: 'Backup', icon: 'database', group: 'Sistem' },
 ]
@@ -152,7 +153,7 @@ function QuickJump({ items, onClose, onPick }) {
 }
 
 export default function Layout() {
-  const { logout } = useDb()
+  const { logout, offlineMode } = useDb()
   const location = useLocation()
   const navigate = useNavigate()
   const [cacheWarning, setCacheWarning] = useState(null)
@@ -253,9 +254,9 @@ export default function Layout() {
           ))}
         </nav>
 
-        <div className="dw-db">
+        <div className={`dw-db ${offlineMode ? 'is-offline' : ''}`}>
           <i aria-hidden="true" />
-          <span>Database Turso Aktif</span>
+          <span>{offlineMode ? 'Mode baca saja' : 'Database Turso Aktif'}</span>
         </div>
       </aside>
 
@@ -273,7 +274,7 @@ export default function Layout() {
 
           <button className="dw-find" type="button" onClick={() => setJumpOpen(true)} aria-label="Cari halaman atau rumah sakit">
             <Icon name="search" />
-            <span>Cari halaman / RS…</span>
+            <span>Cari halaman Menu</span>
             <kbd>Ctrl K</kbd>
           </button>
           <button
@@ -293,9 +294,9 @@ export default function Layout() {
         </header>
 
         <main className="dw-content">
-          {cacheWarning && (
+          {(offlineMode || cacheWarning) && (
             <div className="mb-4 rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-950" role="status">
-              Turso tidak dapat diakses. Sebagian data berasal dari cache perangkat dan mungkin sudah kedaluwarsa
+              Mode baca saja aktif karena Turso tidak dapat diakses. Data yang ditampilkan dari cache perangkat mungkin sudah kedaluwarsa
               {cacheWarning.updatedAt
                 ? ` (terakhir diperbarui ${new Intl.DateTimeFormat('id-ID', {
                     dateStyle: 'medium',

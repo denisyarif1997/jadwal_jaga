@@ -3,10 +3,13 @@ import ConfirmDialog from '../components/ConfirmDialog'
 import { repo } from '../db/repo'
 import { formatWaktu } from '../lib/format'
 
+const CRM_TICKET_URL = 'https://crm.app.nuha.care/helpdesk/management-task/t/'
+
 const EMPTY_FORM = {
   id: null,
   rumah_sakit_id: '',
   no_ticket: '',
+  operan_ke: '',
   judul: '',
   deskripsi: '',
   status: 'baru',
@@ -69,6 +72,7 @@ function formFromRow(row) {
     id: row.id,
     rumah_sakit_id: String(row.rumah_sakit_id),
     no_ticket: row.no_ticket || '',
+    operan_ke: row.operan_ke || '',
     judul: row.judul,
     deskripsi: row.deskripsi || '',
     status: row.status,
@@ -81,6 +85,7 @@ function formFromRow(row) {
 export default function KendalaRS() {
   const [rows, setRows] = useState([])
   const [hospitals, setHospitals] = useState([])
+  const [accounts, setAccounts] = useState([])
   const [wilayahs, setWilayahs] = useState([])
   const [form, setForm] = useState(EMPTY_FORM)
   const [hospitalQuery, setHospitalQuery] = useState('')
@@ -90,6 +95,7 @@ export default function KendalaRS() {
   const [wilayahFilter, setWilayahFilter] = useState('')
   const [error, setError] = useState('')
   const [loadError, setLoadError] = useState('')
+  const [accountLoadError, setAccountLoadError] = useState('')
   const [toast, setToast] = useState('')
   const [deleteId, setDeleteId] = useState(null)
   const [busy, setBusy] = useState(false)
@@ -100,13 +106,20 @@ export default function KendalaRS() {
   }
 
   const load = async () => {
-    const [notes, rsRows, wilayahRows] = await Promise.all([
+    const accountRequest = repo.loginAccounts().then(
+      (rows) => ({ rows, error: '' }),
+      (cause) => ({ rows: [], error: cause.message }),
+    )
+    const [notes, rsRows, wilayahRows, accountResult] = await Promise.all([
       repo.kendalaRS(),
       repo.rumahSakit(),
       repo.wilayahAll(),
+      accountRequest,
     ])
     setRows(notes)
     setHospitals(rsRows)
+    setAccounts(accountResult.rows)
+    setAccountLoadError(accountResult.error)
     setWilayahs(wilayahRows)
     setLoadError('')
   }
@@ -127,6 +140,7 @@ export default function KendalaRS() {
         ...form,
         rumah_sakit_id: Number(form.rumah_sakit_id),
         no_ticket: form.no_ticket.trim(),
+        operan_ke: form.operan_ke.trim(),
         judul: form.judul.trim(),
         deskripsi: form.deskripsi.trim(),
       }
@@ -169,7 +183,7 @@ export default function KendalaRS() {
   const filterHospitalQuery = hospitalFilter.trim().toLowerCase().replace(/[()]/g, '')
   const visible = rows.filter((row) => {
     const matchesSearch = !query
-      || `${row.no_ticket} ${row.judul} ${row.deskripsi || ''} ${row.rs_nama} ${row.iprs}`.toLowerCase().includes(query)
+      || `${row.no_ticket} ${row.operan_ke_nama || row.operan_ke || ''} ${row.judul} ${row.deskripsi || ''} ${row.rs_nama} ${row.iprs}`.toLowerCase().includes(query)
     const matchesStatus = !statusFilter || row.status === statusFilter
     const matchesHospital = !hospitalFilter
       || `${row.rs_nama} ${row.iprs}`.toLowerCase().includes(filterHospitalQuery)
@@ -188,7 +202,7 @@ export default function KendalaRS() {
   return (
     <div className="animate-fade-in">
       <div className="mb-5">
-        <h1 className="page-title">Kendala RS</h1>
+        <h1 className="page-title">Kendala / Operan Shift</h1>
         <p className="mt-1 text-sm text-body">Catat kendala operasional dan tindak lanjut tiap rumah sakit.</p>
       </div>
 
@@ -227,7 +241,22 @@ export default function KendalaRS() {
         </label>
         <label>
           <span className="label">No. ticket <span className="font-normal text-body">(opsional)</span></span>
-          <input className="input" maxLength={100} value={form.no_ticket} onChange={(event) => setForm({ ...form, no_ticket: event.target.value })} placeholder="Contoh: INC-2026-001" />
+          <input className="input" maxLength={100} value={form.no_ticket} onChange={(event) => setForm({ ...form, no_ticket: event.target.value })} placeholder="Contoh:  TKT-SINYL3RB" />
+        </label>
+        <label>
+          <span className="label">Operan ke <span className="font-normal text-body">(opsional)</span></span>
+          <select className="input" value={form.operan_ke} onChange={(event) => setForm({ ...form, operan_ke: event.target.value })}>
+            <option value="">Tidak ditentukan</option>
+            {accounts.map((account) => (
+              <option key={account.id} value={account.username}>
+                {account.nama} ({account.username}){account.aktif ? '' : ' · Nonaktif'}
+              </option>
+            ))}
+            {form.operan_ke && !accounts.some((account) => account.username === form.operan_ke) && (
+              <option value={form.operan_ke}>{form.operan_ke} (tidak ada di master)</option>
+            )}
+          </select>
+          {accountLoadError && <p className="mt-1 text-xs text-red-600" role="alert">Daftar user tidak dapat dimuat: {accountLoadError}</p>}
         </label>
         <label>
           <span className="label">Judul kendala</span>
@@ -239,14 +268,6 @@ export default function KendalaRS() {
             <option value="baru">Baru</option>
             <option value="diproses">Diproses</option>
             <option value="selesai">Selesai</option>
-          </select>
-        </label>
-        <label>
-          <span className="label">Prioritas</span>
-          <select className="input" value={form.prioritas} onChange={(event) => setForm({ ...form, prioritas: event.target.value })}>
-            <option value="backlog">Backlog</option>
-            <option value="proses">Proses</option>
-            <option value="complete">Complete</option>
           </select>
         </label>
         <label>
@@ -314,7 +335,24 @@ export default function KendalaRS() {
               </div>
               <h2 className="mt-3 text-lg font-bold">{row.judul}</h2>
               <p className="mt-1 text-sm font-medium text-primary-700">{row.rs_nama} <span className="font-normal text-body">({row.iprs})</span></p>
-              <p className="mt-2 text-sm text-body">No. ticket: <span className="font-semibold">{row.no_ticket || 'Belum ada'}</span></p>
+              <p className="mt-2 text-sm text-body">
+                No. ticket:{' '}
+                {row.no_ticket ? (
+                  <a
+                    className="font-semibold text-primary-600 underline underline-offset-2 hover:text-primary-700"
+                    href={`${CRM_TICKET_URL}${encodeURIComponent(row.no_ticket)}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >
+                    {row.no_ticket}
+                  </a>
+                ) : (
+                  <span className="font-semibold">Belum ada</span>
+                )}
+              </p>
+              <p className="mt-1 text-sm text-body">
+                Operan ke: <span className="font-semibold">{row.operan_ke_nama || row.operan_ke || 'Belum ditentukan'}</span>
+              </p>
               {row.deskripsi && <p className="mt-3 whitespace-pre-wrap text-sm text-body">{row.deskripsi}</p>}
               <div className="mt-4 border-t border-slate-200 pt-3 text-xs text-body">
                 <p className={due ? 'font-semibold text-red-600' : ''}>

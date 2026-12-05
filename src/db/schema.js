@@ -58,6 +58,7 @@ CREATE TABLE IF NOT EXISTS kendala_rs (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   rumah_sakit_id INTEGER NOT NULL REFERENCES rumah_sakit(id) ON DELETE CASCADE,
   no_ticket TEXT NOT NULL DEFAULT '',
+  operan_ke TEXT NOT NULL DEFAULT '',
   judul TEXT NOT NULL,
   deskripsi TEXT NOT NULL DEFAULT '',
   status TEXT NOT NULL DEFAULT 'baru' CHECK(status IN ('baru','diproses','selesai')),
@@ -86,11 +87,13 @@ export function migrate(db) {
   }
   const kendalaSql = db.exec("SELECT sql FROM sqlite_master WHERE type='table' AND name='kendala_rs'")[0]?.values[0]?.[0] ?? ''
   if (!kendalaSql.includes("'backlog'") || !kendalaSql.includes("'proses'") || !kendalaSql.includes("'complete'")) {
+    const operanKeColumn = kendalaCols.includes('operan_ke') ? 'operan_ke' : "''"
     db.run('DROP INDEX IF EXISTS idx_kendala_rs_status')
     db.run(`CREATE TABLE kendala_rs_new (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         rumah_sakit_id INTEGER NOT NULL REFERENCES rumah_sakit(id) ON DELETE CASCADE,
         no_ticket TEXT NOT NULL DEFAULT '',
+        operan_ke TEXT NOT NULL DEFAULT '',
         judul TEXT NOT NULL,
         deskripsi TEXT NOT NULL DEFAULT '',
         status TEXT NOT NULL DEFAULT 'baru' CHECK(status IN ('baru','diproses','selesai')),
@@ -103,9 +106,9 @@ export function migrate(db) {
         updated_at TEXT NOT NULL DEFAULT (datetime('now'))
       )`)
     db.run(`INSERT INTO kendala_rs_new
-      (id,rumah_sakit_id,no_ticket,judul,deskripsi,status,prioritas,tanggal_tindak_lanjut,pinned,
+      (id,rumah_sakit_id,no_ticket,operan_ke,judul,deskripsi,status,prioritas,tanggal_tindak_lanjut,pinned,
        created_by_name,updated_by_name,created_at,updated_at)
-      SELECT id,rumah_sakit_id,no_ticket,judul,deskripsi,status,
+      SELECT id,rumah_sakit_id,no_ticket,${operanKeColumn},judul,deskripsi,status,
         CASE prioritas
           WHEN 'rendah' THEN 'backlog'
           WHEN 'sedang' THEN 'proses'
@@ -117,6 +120,10 @@ export function migrate(db) {
     db.run('DROP TABLE kendala_rs')
     db.run('ALTER TABLE kendala_rs_new RENAME TO kendala_rs')
     db.run('CREATE INDEX idx_kendala_rs_status ON kendala_rs(status,pinned,tanggal_tindak_lanjut)')
+  }
+  const migratedKendalaCols = db.exec("PRAGMA table_info(kendala_rs)")[0]?.values.map((row) => row[1]) ?? []
+  if (!migratedKendalaCols.includes('operan_ke')) {
+    db.run("ALTER TABLE kendala_rs ADD COLUMN operan_ke TEXT NOT NULL DEFAULT ''")
   }
   const jagaCols = db.exec("PRAGMA table_info(nama_support_jaga)")[0]?.values.map((row) => row[1]) ?? []
   if (!jagaCols.includes('shift_id')) {

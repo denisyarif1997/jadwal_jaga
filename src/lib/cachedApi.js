@@ -1,5 +1,5 @@
 import { callApi } from '../db/database'
-import { cacheGetEntry, cacheSet, cacheDel, cacheDelMany } from './cache'
+import { cacheGetEntry, cacheSet, cacheDel, cacheDelMany, cacheDelPrefix } from './cache'
 
 // TTL (milidetik)
 const TTL_REF = 5 * 60 * 1000 // data referensi: 5 menit
@@ -22,7 +22,11 @@ const READ_ACTIONS = new Set([
   'historyWindow',
   'existingDate',
   'history',
+  'historyV2',
   'activityLogs',
+  'activeScheduleShares',
+  'existingDateV2',
+  'backupExport',
 ])
 
 // Aksi yang tidak boleh di-cache sama sekali (auth / besar / on-demand)
@@ -92,6 +96,8 @@ const WRITE_INVALIDATE = {
   ],
 }
 
+let offlineMode = false
+
 function buildCacheKey(action, payload) {
   return `${action}:${JSON.stringify(payload || {})}`
 }
@@ -102,7 +108,8 @@ function ttlFor(action) {
     action === 'history' ||
     action === 'existingDate' ||
     action === 'activityLogs' ||
-    action === 'kendalaRS'
+    action === 'kendalaRS' ||
+    action === 'historyV2'
   ) {
     return TTL_DYNAMIC
   }
@@ -115,13 +122,21 @@ function notifyCacheState(type, detail = {}) {
   }
 }
 
+function isConnectionFailure(error) {
+  return !Number.isInteger(error?.status) || error.status >= 500
+}
+
+export function setOfflineMode(value) {
+  offlineMode = Boolean(value)
+}
+
 /**
  * Pemanggil API dengan cache sisi klien (IndexedDB).
  *
  * - Aksi baca: kembalikan cache jika masih segar; jika tidak, ambil dari API,
  *   simpan ke cache, lalu kembalikan. Jika API gagal, gunakan cache lama.
- * - Aksi tulis: jalankan API, lalu invalidasi cache terkait sehingga data
- *   berikutnya akan diambil segar dari server.
+ * - Saat offline: gunakan cache baca yang tersedia dan tolak semua aksi tulis.
+ * - Aksi tulis online: jalankan API, lalu invalidasi cache terkait.
  *
  * Opsi:
  *   skipCache  - lewati cache dan paksa panggil API (untuk data penting)
@@ -129,16 +144,37 @@ function notifyCacheState(type, detail = {}) {
  */
 export async function cachedCallApi(action, payload = {}, options = {}) {
   const { skipCache = false, forceRefresh = false } = options
+  const isRead = READ_ACTIONS.has(action)
+
+  if (!isRead && offlineMode) {
+    throw new Error('Mode baca saja aktif karena database Turso tidak dapat diakses.')
+  }
 
   // Auth dan aksi on-demand tidak di-cache
   if (SKIP_CACHE_ACTIONS.has(action) || skipCache || forceRefresh) {
-    const result = await callApi(action, payload)
+    let result
+    try {
+      result = await callApi(action, payload)
+    } catch (error) {
+      if (isRead || isConnectionFailure(error)) {
+        setOfflineMode(true)
+        notifyCacheState('jaga-cache-fallback')
+      }
+      throw error
+    }
+
+    if (isRead) {
+      setOfflineMode(false)
+      notifyCacheState('jaga-cache-refresh')
+    }
     const keys = WRITE_INVALIDATE[action]
     if (keys && keys.length) await cacheDelMany(keys)
+    if (action === 'backupImport' || action === 'resetData') {
+      await cacheDelPrefix('historyV2:')
+    }
     return result
   }
 
-  const isRead = READ_ACTIONS.has(action)
   const key = buildCacheKey(action, payload)
   const cachedEntry = isRead ? await cacheGetEntry(key) : null
 
@@ -150,15 +186,20 @@ export async function cachedCallApi(action, payload = {}, options = {}) {
   try {
     result = await callApi(action, payload)
   } catch (error) {
-    if (isRead && cachedEntry) {
-      notifyCacheState('jaga-cache-fallback', { updatedAt: cachedEntry.updatedAt })
-      return cachedEntry.value
+    if (isRead) {
+      setOfflineMode(true)
+      notifyCacheState('jaga-cache-fallback', { updatedAt: cachedEntry?.updatedAt })
+      if (cachedEntry) return cachedEntry.value
+    } else if (isConnectionFailure(error)) {
+      setOfflineMode(true)
+      notifyCacheState('jaga-cache-fallback')
     }
     throw error
   }
 
   // Simpan hasil baca ke cache
   if (isRead) {
+    setOfflineMode(false)
     await cacheSet(key, result, ttlFor(action))
     notifyCacheState('jaga-cache-refresh')
   }
@@ -179,6 +220,10 @@ export async function cachedCallApi(action, payload = {}, options = {}) {
         }))
       }
       await cacheDelMany(keys)
+    }
+    if (action === 'saveBatchV2' && payload?.tanggal) {
+      const month = String(payload.tanggal).slice(0, 7)
+      await cacheDel(buildCacheKey('historyV2', { filters: { month } }))
     }
   }
 

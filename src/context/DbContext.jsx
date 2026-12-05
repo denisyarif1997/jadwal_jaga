@@ -1,37 +1,113 @@
 import { createContext, useContext, useEffect, useState } from 'react'
 import { getSession, login as loginRequest, logout as logoutRequest } from '../db/database'
+import { setOfflineMode } from '../lib/cachedApi'
 import NetworkLoading from '../components/NetworkLoading'
 
 const DbContext = createContext(null)
+const OFFLINE_SESSION_KEY = 'jaga-offline-session-expiry'
+
+function saveOfflineSession(expiresAt) {
+  try {
+    if (Number.isFinite(expiresAt) && expiresAt > Date.now()) {
+      localStorage.setItem(OFFLINE_SESSION_KEY, String(expiresAt))
+    } else {
+      localStorage.removeItem(OFFLINE_SESSION_KEY)
+    }
+  } catch {
+    // Offline access is unavailable when browser storage is disabled.
+  }
+}
+
+function clearOfflineSession() {
+  try {
+    localStorage.removeItem(OFFLINE_SESSION_KEY)
+  } catch {
+    // Browser storage may be disabled.
+  }
+}
+
+function hasOfflineSession() {
+  try {
+    const expiresAt = Number(localStorage.getItem(OFFLINE_SESSION_KEY))
+    if (expiresAt > Date.now()) return true
+    clearOfflineSession()
+  } catch {
+    return false
+  }
+  return false
+}
 
 export function DbProvider({ children }) {
   const [ready, setReady] = useState(false)
   const [authenticated, setAuthenticated] = useState(false)
+  const [offlineMode, setOfflineModeState] = useState(false)
   const [error, setError] = useState('')
   const [revision, setRevision] = useState(0)
   const refresh = () => setRevision((value) => value + 1)
 
   useEffect(() => {
     getSession()
-      .then(({ authenticated: hasSession }) => setAuthenticated(hasSession))
-      .catch((cause) => setError(cause.message))
+      .then(({ authenticated: hasSession, offlineExpiresAt }) => {
+        setAuthenticated(hasSession)
+        if (hasSession) saveOfflineSession(offlineExpiresAt)
+        else clearOfflineSession()
+        setOfflineMode(false)
+        setOfflineModeState(false)
+      })
+      .catch((cause) => {
+        if (hasOfflineSession()) {
+          setOfflineMode(true)
+          setOfflineModeState(true)
+          setAuthenticated(true)
+        } else {
+          setError(cause.message)
+        }
+      })
       .finally(() => setReady(true))
   }, [])
 
   useEffect(() => {
-    const expireSession = () => setAuthenticated(false)
+    const expireSession = () => {
+      clearOfflineSession()
+      setOfflineMode(false)
+      setOfflineModeState(false)
+      setAuthenticated(false)
+    }
+    const enterOfflineMode = () => {
+      setOfflineMode(true)
+      setOfflineModeState(true)
+    }
+    const leaveOfflineMode = () => {
+      setOfflineMode(false)
+      setOfflineModeState(false)
+    }
     window.addEventListener('auth-expired', expireSession)
-    return () => window.removeEventListener('auth-expired', expireSession)
+    window.addEventListener('jaga-cache-fallback', enterOfflineMode)
+    window.addEventListener('jaga-cache-refresh', leaveOfflineMode)
+    return () => {
+      window.removeEventListener('auth-expired', expireSession)
+      window.removeEventListener('jaga-cache-fallback', enterOfflineMode)
+      window.removeEventListener('jaga-cache-refresh', leaveOfflineMode)
+    }
   }, [])
 
   const login = async (username, password) => {
-    await loginRequest(username, password)
+    const session = await loginRequest(username, password)
+    saveOfflineSession(session.offlineExpiresAt)
+    setOfflineMode(false)
+    setOfflineModeState(false)
     setError('')
     setAuthenticated(true)
   }
   const logout = async () => {
-    await logoutRequest()
-    setAuthenticated(false)
+    try {
+      await logoutRequest()
+    } finally {
+      clearOfflineSession()
+      setOfflineMode(false)
+      setOfflineModeState(false)
+      setAuthenticated(false)
+    }
   }
 
   if (!ready) return <LoadingScreen />
@@ -48,7 +124,7 @@ export function DbProvider({ children }) {
   }
 
   return (
-    <DbContext.Provider value={{ refresh, revision, login, logout }}>
+    <DbContext.Provider value={{ refresh, revision, login, logout, offlineMode }}>
       <NetworkLoading />
       {authenticated ? children : <LoginForm onLogin={login} />}
     </DbContext.Provider>

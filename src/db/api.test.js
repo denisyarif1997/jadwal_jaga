@@ -60,6 +60,7 @@ describe('Turso API authentication and data access', () => {
       password: 'password-test',
     }))
     expect(loginResponse.statusCode).toBe(200)
+    expect(JSON.parse(loginResponse.body).offlineExpiresAt).toBeGreaterThan(Date.now())
     const sessionCookie = loginResponse.headers['Set-Cookie'].split(';')[0]
 
     const usersResponse = await handler(makeEvent('POST', { action: 'users' }, sessionCookie))
@@ -256,6 +257,7 @@ describe('Turso API authentication and data access', () => {
     expect(kendalaRows).toHaveLength(1)
     expect(kendalaRows[0]).toMatchObject({
       no_ticket: 'INC-2026-001',
+      operan_ke: '',
       judul: 'Koneksi SIMRS terputus',
       status: 'diproses',
       prioritas: 'backlog',
@@ -274,6 +276,7 @@ describe('Turso API authentication and data access', () => {
       deskripsi: 'Menunggu konfirmasi rumah sakit',
       status: 'selesai',
       prioritas: 'proses',
+      operan_ke: accountRows[0].username,
       tanggal_tindak_lanjut: '',
       pinned: false,
       updated_by_name: 'Nama palsu',
@@ -283,6 +286,8 @@ describe('Turso API authentication and data access', () => {
     const updatedKendalaResponse = await handler(makeEvent('POST', { action: 'kendalaRS' }, sessionCookie))
     expect(JSON.parse(updatedKendalaResponse.body).result[0]).toMatchObject({
       no_ticket: 'INC-2026-001',
+      operan_ke: accountRows[0].username,
+      operan_ke_nama: accountRows[0].nama,
       judul: 'Koneksi SIMRS dipantau',
       status: 'selesai',
       prioritas: 'proses',
@@ -369,6 +374,21 @@ describe('Turso API authentication and data access', () => {
       tanggal: '2026-12-01',
     }, sessionCookie))
     expect(JSON.parse(existingDateV2Response.body).result).toHaveLength(1)
+    const historyV2Response = await handler(makeEvent('POST', {
+      action: 'historyV2',
+      filters: { month: '2026-12' },
+    }, sessionCookie))
+    expect(JSON.parse(historyV2Response.body).result).toMatchObject([{
+      tanggal: '2026-12-01',
+      dispatcher_nama: dispatcher.nama,
+      resolver_nama: resolver.nama,
+      rs_nama: 'RS Harapan Bunda',
+    }])
+    const invalidHistoryV2Response = await handler(makeEvent('POST', {
+      action: 'historyV2',
+      filters: { month: '2026-13' },
+    }, sessionCookie))
+    expect(invalidHistoryV2Response.statusCode).toBe(400)
 
     const backupResponse = await handler(makeEvent('POST', { action: 'backupExport' }, sessionCookie))
     const backup = JSON.parse(backupResponse.body).result
@@ -560,7 +580,10 @@ describe('Turso API authentication and data access', () => {
     })
 
     const sessionResponse = await handler(makeEvent('GET', 'session', sessionCookie))
-    expect(JSON.parse(sessionResponse.body).authenticated).toBe(true)
+    const session = JSON.parse(sessionResponse.body)
+    expect(session.authenticated).toBe(true)
+    expect(session.offlineExpiresAt).toBeGreaterThan(Date.now())
+    expect(session.offlineExpiresAt).toBeLessThanOrEqual(Date.now() + 12 * 60 * 60 * 1000)
 
     const loadShareShifts = async () => {
       const response = await handler(makeEvent('POST', { action: 'shiftAll' }, sessionCookie))

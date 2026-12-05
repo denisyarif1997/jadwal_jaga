@@ -16,6 +16,7 @@ import Aktivitas from './pages/Aktivitas'
 import Backup from './pages/Backup'
 import Shift from './pages/Shift'
 import LaporanBulanan from './pages/LaporanBulanan'
+import LaporanDispatcherResolver from './pages/LaporanDispatcherResolver'
 import KendalaRS from './pages/KendalaRS'
 
 export default function App() {
@@ -36,6 +37,7 @@ export default function App() {
           <Route path="/riwayat" element={<Riwayat />} />
           <Route path="/statistik" element={<Statistik />} />
           <Route path="/laporan-bulanan" element={<LaporanBulanan />} />
+          <Route path="/laporan-dispatcher-resolver" element={<LaporanDispatcherResolver />} />
           <Route path="/kendala-rs" element={<KendalaRS />} />
           <Route path="/aktivitas" element={<Aktivitas />} />
           <Route path="/backup" element={<Backup />} />

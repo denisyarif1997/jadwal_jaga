@@ -107,6 +107,7 @@ const schema = [
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     rumah_sakit_id INTEGER NOT NULL REFERENCES rumah_sakit(id) ON DELETE CASCADE,
     no_ticket TEXT NOT NULL DEFAULT '',
+    operan_ke TEXT NOT NULL DEFAULT '',
     judul TEXT NOT NULL,
     deskripsi TEXT NOT NULL DEFAULT '',
     status TEXT NOT NULL DEFAULT 'baru' CHECK(status IN ('baru','diproses','selesai')),
@@ -200,6 +201,11 @@ function signedSession(identity) {
   return `${payload}.${signature}`
 }
 
+function sessionExpiry(token) {
+  const payload = token.slice(0, token.lastIndexOf('.'))
+  return JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')).expiresAt * 1000
+}
+
 function getCookie(event, name) {
   const cookies = event.headers.cookie || event.headers.Cookie || ''
   const item = cookies.split(';').map((part) => part.trim()).find((part) => part.startsWith(`${name}=`))
@@ -291,6 +297,8 @@ async function migrateKendalaPriority() {
   if (rows[0]?.sql.includes("'backlog'") && rows[0]?.sql.includes("'proses'") && rows[0]?.sql.includes("'complete'")) {
     return
   }
+  const columns = (await execute('PRAGMA table_info(kendala_rs)')).map((row) => row.name)
+  const operanKeColumn = columns.includes('operan_ke') ? 'operan_ke' : "''"
 
   await transaction(async (tx) => {
     await tx.execute({ sql: 'DROP INDEX IF EXISTS idx_kendala_rs_status' })
@@ -299,6 +307,7 @@ async function migrateKendalaPriority() {
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         rumah_sakit_id INTEGER NOT NULL REFERENCES rumah_sakit(id) ON DELETE CASCADE,
         no_ticket TEXT NOT NULL DEFAULT '',
+        operan_ke TEXT NOT NULL DEFAULT '',
         judul TEXT NOT NULL,
         deskripsi TEXT NOT NULL DEFAULT '',
         status TEXT NOT NULL DEFAULT 'baru' CHECK(status IN ('baru','diproses','selesai')),
@@ -313,9 +322,9 @@ async function migrateKendalaPriority() {
     })
     await tx.execute({
       sql: `INSERT INTO kendala_rs_new
-        (id,rumah_sakit_id,no_ticket,judul,deskripsi,status,prioritas,tanggal_tindak_lanjut,pinned,
+        (id,rumah_sakit_id,no_ticket,operan_ke,judul,deskripsi,status,prioritas,tanggal_tindak_lanjut,pinned,
          created_by_name,updated_by_name,created_at,updated_at)
-        SELECT id,rumah_sakit_id,no_ticket,judul,deskripsi,status,
+        SELECT id,rumah_sakit_id,no_ticket,${operanKeColumn},judul,deskripsi,status,
           CASE prioritas
             WHEN 'rendah' THEN 'backlog'
             WHEN 'sedang' THEN 'proses'
@@ -357,6 +366,10 @@ async function initialize() {
         await execute('ALTER TABLE kendala_rs ADD COLUMN updated_by_name TEXT')
       }
       await migrateKendalaPriority()
+      const currentKendalaColumns = (await execute('PRAGMA table_info(kendala_rs)')).map((row) => row.name)
+      if (!currentKendalaColumns.includes('operan_ke')) {
+        await execute("ALTER TABLE kendala_rs ADD COLUMN operan_ke TEXT NOT NULL DEFAULT ''")
+      }
       const userColumns = (await execute('PRAGMA table_info(user)')).map((row) => row.name)
       if (!userColumns.includes('jenis_support')) {
         await execute("ALTER TABLE user ADD COLUMN jenis_support TEXT NOT NULL DEFAULT 'dispatcher' CHECK(jenis_support IN ('dispatcher','resolver'))")
@@ -1065,6 +1078,7 @@ function validateKendalaRSInput(input) {
   if (!Number.isInteger(rumahSakitId) || rumahSakitId < 1) throw badRequest('Rumah sakit wajib dipilih')
   const judul = requiredText(input.judul, 'Judul kendala', 150)
   const noTicket = optionalText(input.no_ticket, 'No. ticket', 100)
+  const operanKe = optionalText(input.operan_ke, 'Operan ke', 254)
   const deskripsi = optionalText(input.deskripsi, 'Catatan', 2000)
   const status = input.status || 'baru'
   if (!['baru', 'diproses', 'selesai'].includes(status)) throw badRequest('Status kendala tidak valid')
@@ -1085,6 +1099,7 @@ function validateKendalaRSInput(input) {
   return {
     rumahSakitId,
     noTicket,
+    operanKe,
     judul,
     deskripsi,
     status,
@@ -1113,9 +1128,11 @@ async function validateKendalaRumahSakit(id) {
 }
 
 async function listKendalaRS() {
-  return execute(`SELECT k.*,r.nama AS rs_nama,r.iprs
+  return execute(`SELECT k.*,r.nama AS rs_nama,r.iprs,
+      COALESCE(NULLIF(a.nama,''),k.operan_ke) AS operan_ke_nama
     FROM kendala_rs k
     JOIN rumah_sakit r ON r.id=k.rumah_sakit_id
+    LEFT JOIN akun_login a ON a.username=k.operan_ke
     ORDER BY k.pinned DESC,
       CASE k.status WHEN 'selesai' THEN 1 ELSE 0 END,
       CASE WHEN k.tanggal_tindak_lanjut IS NULL THEN 1 ELSE 0 END,
@@ -1127,11 +1144,12 @@ async function addKendalaRS(input, session) {
   await validateKendalaRumahSakit(kendala.rumahSakitId)
   await execute(
     `INSERT INTO kendala_rs
-      (rumah_sakit_id,no_ticket,judul,deskripsi,status,prioritas,tanggal_tindak_lanjut,pinned,created_by_name,updated_by_name,created_at,updated_at)
-      VALUES(?,?,?,?,?,?,?,?,?,?,datetime('now'),datetime('now'))`,
+      (rumah_sakit_id,no_ticket,operan_ke,judul,deskripsi,status,prioritas,tanggal_tindak_lanjut,pinned,created_by_name,updated_by_name,created_at,updated_at)
+      VALUES(?,?,?,?,?,?,?,?,?,?,?,datetime('now'),datetime('now'))`,
     [
       kendala.rumahSakitId,
       kendala.noTicket,
+      kendala.operanKe,
       kendala.judul,
       kendala.deskripsi,
       kendala.status,
@@ -1153,11 +1171,12 @@ async function updateKendalaRS(input, session) {
   const existing = await execute('SELECT id FROM kendala_rs WHERE id=?', [id])
   if (!existing.length) throw Object.assign(new Error('Catatan kendala tidak ditemukan'), { statusCode: 404 })
   await execute(
-    `UPDATE kendala_rs SET rumah_sakit_id=?,no_ticket=?,judul=?,deskripsi=?,status=?,prioritas=?,
+    `UPDATE kendala_rs SET rumah_sakit_id=?,no_ticket=?,operan_ke=?,judul=?,deskripsi=?,status=?,prioritas=?,
       tanggal_tindak_lanjut=?,pinned=?,updated_by_name=?,updated_at=datetime('now') WHERE id=?`,
     [
       kendala.rumahSakitId,
       kendala.noTicket,
+      kendala.operanKe,
       kendala.judul,
       kendala.deskripsi,
       kendala.status,
@@ -1396,12 +1415,13 @@ async function backupImport(data) {
       for (const row of data.tables.kendala_rs) {
         await tx.execute({
           sql: `INSERT INTO kendala_rs
-            (id,rumah_sakit_id,no_ticket,judul,deskripsi,status,prioritas,tanggal_tindak_lanjut,pinned,created_by_name,updated_by_name,created_at,updated_at)
-            VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+            (id,rumah_sakit_id,no_ticket,operan_ke,judul,deskripsi,status,prioritas,tanggal_tindak_lanjut,pinned,created_by_name,updated_by_name,created_at,updated_at)
+            VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
           args: [
             row.id,
             row.rumah_sakit_id,
             row.no_ticket ?? '',
+            row.operan_ke ?? '',
             row.judul,
             row.deskripsi ?? '',
             row.status || 'baru',
@@ -1592,6 +1612,38 @@ async function dispatch(action, input, session) {
         ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
         ORDER BY j.tanggal DESC,j.id DESC`, args)
     }
+    case 'historyV2': {
+      const filters = input.filters || {}
+      const month = String(filters.month || '')
+      if (!/^\d{4}-\d{2}$/.test(month) || Number(month.slice(5, 7)) < 1 || Number(month.slice(5, 7)) > 12) {
+        throw badRequest('Bulan laporan Dispatcher-Resolver tidak valid')
+      }
+      const where = ['j.tanggal>=? AND j.tanggal<=?']
+      const args = [`${month}-01`, `${month}-31`]
+      if (filters.wilayahId) {
+        const wilayahId = Number(filters.wilayahId)
+        if (!Number.isInteger(wilayahId) || wilayahId < 1) throw badRequest('Wilayah laporan tidak valid')
+        where.push('r.wilayah_id=?')
+        args.push(wilayahId)
+      }
+      if (filters.shiftId) {
+        const shiftId = Number(filters.shiftId)
+        if (!Number.isInteger(shiftId) || shiftId < 1) throw badRequest('Shift laporan tidak valid')
+        where.push('j.shift_id=?')
+        args.push(shiftId)
+      }
+      return execute(`SELECT j.id,j.tanggal,j.rumah_sakit_id,j.dispatcher_id,j.resolver_id,j.shift_id,
+          r.nama AS rs_nama,r.iprs,r.wilayah_id,w.nama AS wilayah_nama,
+          dispatcher.nama AS dispatcher_nama,resolver.nama AS resolver_nama,s.nama AS shift_nama
+        FROM jadwal_jaga_v2 j
+        JOIN rumah_sakit r ON r.id=j.rumah_sakit_id
+        LEFT JOIN wilayah w ON w.id=r.wilayah_id
+        JOIN user dispatcher ON dispatcher.id=j.dispatcher_id
+        JOIN user resolver ON resolver.id=j.resolver_id
+        LEFT JOIN shift s ON s.id=j.shift_id
+        WHERE ${where.join(' AND ')}
+        ORDER BY j.tanggal DESC,s.nama,r.nama`, args)
+    }
     case 'activityLogs': return listActivityLogs(input.filters)
     case 'backupExport': return backupExport()
     case 'backupImport': return backupImport(input.data)
@@ -1614,7 +1666,11 @@ export async function handler(event) {
 
   if (method === 'GET' && action === 'session') {
     try {
-      return jsonResponse(200, { authenticated: Boolean(await authenticatedSession(event)) })
+      const session = await authenticatedSession(event)
+      return jsonResponse(200, {
+        authenticated: Boolean(session),
+        offlineExpiresAt: session ? session.expiresAt * 1000 : null,
+      })
     } catch (error) {
       return jsonResponse(500, { error: error.message })
     }
@@ -1661,11 +1717,12 @@ export async function handler(event) {
       }
       if (isAdmin) {
         const token = signedSession({ type: 'admin', username: expectedUsername })
+        const offlineExpiresAt = sessionExpiry(token)
         await logActivity(
           { nama: 'Admin Utama', username: expectedUsername },
           { kategori: 'Autentikasi', aksi: 'Login', detail: 'Masuk ke aplikasi' },
         )
-        return jsonResponse(200, { authenticated: true }, {
+        return jsonResponse(200, { authenticated: true, offlineExpiresAt }, {
           'Set-Cookie': cookie(token, SESSION_SECONDS),
         })
       }
@@ -1686,11 +1743,12 @@ export async function handler(event) {
         accountId: account.id,
         sessionVersion: account.session_version,
       })
+      const offlineExpiresAt = sessionExpiry(token)
       await logActivity(
         { nama: account.nama, username: account.username },
         { kategori: 'Autentikasi', aksi: 'Login', detail: 'Masuk ke aplikasi' },
       )
-      return jsonResponse(200, { authenticated: true }, {
+      return jsonResponse(200, { authenticated: true, offlineExpiresAt }, {
         'Set-Cookie': cookie(token, SESSION_SECONDS),
       })
     } catch (error) {

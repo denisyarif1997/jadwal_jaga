@@ -231,8 +231,8 @@ export default function RumahSakit() {
         <h1 className="page-title">Rumah Sakit</h1>
         <div className="rs-import-actions grid grid-cols-2 gap-2 sm:flex">
           <input ref={inputRef} type="file" accept=".csv,text/csv" className="hidden" onChange={chooseImportFile}/>
-          <button type="button" className="btn-secondary w-full px-3 sm:w-auto sm:px-5" onClick={() => inputRef.current?.click()}>⬆ Import</button>
-          <button type="button" className="btn-secondary w-full px-3 sm:w-auto sm:px-5" onClick={downloadImportTemplate}>Unduh Template</button>
+          {/* <button type="button" className="btn-secondary w-full px-3 sm:w-auto sm:px-5" onClick={() => inputRef.current?.click()}>⬆ Import</button> */}
+          {/* <button type="button" className="btn-secondary w-full px-3 sm:w-auto sm:px-5" onClick={downloadImportTemplate}>Unduh Template</button> */}
           <button type="button" className="btn-secondary col-span-2 w-full px-3 sm:col-span-1 sm:w-auto sm:px-5" onClick={exportCsv}>⬇ Export CSV</button>
         </div>
       </div>
