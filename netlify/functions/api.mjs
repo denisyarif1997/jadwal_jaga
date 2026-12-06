@@ -954,7 +954,8 @@ async function getSharedSchedule(token) {
       JOIN rumah_sakit r ON r.id=j.rumah_sakit_id
       JOIN user u ON u.id=j.user_id
       LEFT JOIN shift s ON s.id=j.shift_id
-      WHERE j.tanggal=? AND j.shift_id IS ? ORDER BY r.nama`, [share.tanggal, share.shift_id])
+      WHERE j.tanggal=? AND j.shift_id IS ?
+      ORDER BY u.nama COLLATE NOCASE,r.nama COLLATE NOCASE`, [share.tanggal, share.shift_id])
     : await execute(`SELECT r.nama AS rumah_sakit_nama,r.iprs,r.tingkat_keramaian_grup,
         d.nama AS dispatcher_nama,
         resolver.nama AS resolver_nama,s.nama AS shift_nama
@@ -963,7 +964,8 @@ async function getSharedSchedule(token) {
       JOIN user d ON d.id=j.dispatcher_id
       JOIN user resolver ON resolver.id=j.resolver_id
       LEFT JOIN shift s ON s.id=j.shift_id
-      WHERE j.tanggal=? AND j.shift_id IS ? ORDER BY r.nama`, [share.tanggal, share.shift_id])
+      WHERE j.tanggal=? AND j.shift_id IS ?
+      ORDER BY d.nama COLLATE NOCASE,resolver.nama COLLATE NOCASE,r.nama COLLATE NOCASE`, [share.tanggal, share.shift_id])
   if (!rows.length) {
     throw Object.assign(new Error('Jadwal pada tautan ini tidak lagi tersedia'), { statusCode: 404 })
   }

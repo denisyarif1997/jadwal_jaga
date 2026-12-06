@@ -40,6 +40,22 @@ export default function SharedSchedule() {
       .some((name) => name?.toLowerCase().includes(supportQuery))
     const matchesHospital = !hospitalQuery || row.rumah_sakit_nama?.toLowerCase().includes(hospitalQuery)
     return matchesSupport && matchesHospital
+  }).slice().sort((left, right) => {
+    const compareNames = (a, b) => String(a ?? '').localeCompare(String(b ?? ''), 'id', {
+      numeric: true,
+      sensitivity: 'base',
+    })
+    const leftNames = schedule?.version === 'v2'
+      ? [left.dispatcher_nama, left.resolver_nama]
+      : [left.support_nama]
+    const rightNames = schedule?.version === 'v2'
+      ? [right.dispatcher_nama, right.resolver_nama]
+      : [right.support_nama]
+    for (let index = 0; index < leftNames.length; index += 1) {
+      const result = compareNames(leftNames[index], rightNames[index])
+      if (result !== 0) return result
+    }
+    return compareNames(left.rumah_sakit_nama, right.rumah_sakit_nama)
   })
 
   return (

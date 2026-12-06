@@ -638,14 +638,19 @@ describe('Turso API authentication and data access', () => {
       token: v1Share.token,
     }))
     expect(publicV1Share.statusCode).toBe(200)
-    expect(JSON.parse(publicV1Share.body).result.rows[0]).toMatchObject({
+    const publicV1Rows = JSON.parse(publicV1Share.body).result.rows
+    expect(publicV1Rows[0]).toMatchObject({
       support_nama: expect.any(String),
       rumah_sakit_nama: expect.any(String),
       iprs: expect.any(String),
       tingkat_keramaian_grup: expect.any(String),
       shift_nama: firstV1Shift.nama,
     })
-    expect(JSON.parse(publicV1Share.body).result.rows[0]).not.toHaveProperty('user_id')
+    expect(publicV1Rows[0]).not.toHaveProperty('user_id')
+    expect(publicV1Rows.map((row) => row.support_nama)).toEqual(
+      [...publicV1Rows.map((row) => row.support_nama)].sort((left, right) =>
+        String(left).localeCompare(String(right), 'id', { numeric: true, sensitivity: 'base' })),
+    )
     const activeV1ShareListing = await handler(makeEvent('POST', { action: 'activeScheduleShares' }, sessionCookie))
     expect(JSON.parse(activeV1ShareListing.body).result).toContainEqual(
       expect.objectContaining({
