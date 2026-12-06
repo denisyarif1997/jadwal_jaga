@@ -120,21 +120,11 @@ const schema = [
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
     updated_at TEXT NOT NULL DEFAULT (datetime('now'))
   )`,
-  `CREATE TABLE IF NOT EXISTS log_aktivitas (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    actor_nama TEXT NOT NULL,
-    actor_username TEXT NOT NULL,
-    aksi TEXT NOT NULL,
-    kategori TEXT NOT NULL,
-    detail TEXT NOT NULL DEFAULT '',
-    created_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
-  )`,
   'CREATE INDEX IF NOT EXISTS idx_jaga_tanggal ON nama_support_jaga(tanggal)',
   'CREATE INDEX IF NOT EXISTS idx_jaga_user ON nama_support_jaga(user_id)',
   'CREATE INDEX IF NOT EXISTS idx_jaga_rs ON nama_support_jaga(rumah_sakit_id)',
   'CREATE INDEX IF NOT EXISTS idx_jaga_v2_tanggal ON jadwal_jaga_v2(tanggal)',
   'CREATE INDEX IF NOT EXISTS idx_kendala_rs_status ON kendala_rs(status,pinned,tanggal_tindak_lanjut)',
-  'CREATE INDEX IF NOT EXISTS idx_log_created ON log_aktivitas(created_at DESC, id DESC)',
 ]
 
 function jsonResponse(statusCode, body, extraHeaders = {}) {
@@ -1244,116 +1234,9 @@ async function deleteKendalaRS(idValue) {
   return { deleted: true }
 }
 
-function buildActivityEntry(action, input, result) {
-  switch (action) {
-    case 'addRS':
-      return { kategori: 'Rumah Sakit', aksi: 'Tambah RS', detail: `${input.nama} (${input.iprs})` }
-    case 'updateRS':
-      return { kategori: 'Rumah Sakit', aksi: 'Ubah RS', detail: `${input.nama} (${input.iprs})` }
-    case 'deleteRS':
-      return { kategori: 'Rumah Sakit', aksi: 'Hapus RS', detail: `ID #${input.id}` }
-    case 'importRS':
-      return {
-        kategori: 'Rumah Sakit',
-        aksi: 'Import CSV RS',
-        detail: `${result?.added ?? 0} ditambahkan, ${result?.updated ?? 0} diperbarui`,
-      }
-    case 'addWilayah':
-      return { kategori: 'Wilayah', aksi: 'Tambah wilayah', detail: input.nama }
-    case 'updateWilayah':
-      return { kategori: 'Wilayah', aksi: 'Ubah wilayah', detail: input.nama }
-    case 'deleteWilayah':
-      return { kategori: 'Wilayah', aksi: 'Hapus wilayah', detail: `ID #${input.id}` }
-    case 'addShift':
-      return { kategori: 'Shift', aksi: 'Tambah shift', detail: `${input.nama} (${input.kode})` }
-    case 'updateShift':
-      return { kategori: 'Shift', aksi: 'Ubah shift', detail: `${input.nama} (${input.kode})` }
-    case 'deleteShift':
-      return { kategori: 'Shift', aksi: 'Hapus shift', detail: `ID #${input.id}` }
-    case 'addUser':
-      return { kategori: 'User Support', aksi: 'Tambah support', detail: input.nama }
-    case 'updateUser':
-      return { kategori: 'User Support', aksi: 'Ubah support', detail: input.nama }
-    case 'deleteUser':
-      return { kategori: 'User Support', aksi: 'Hapus support', detail: `ID #${input.id}` }
-    case 'addLoginAccount':
-      return { kategori: 'Manajemen User', aksi: 'Tambah akun login', detail: `${input.nama} (${input.username})` }
-    case 'updateLoginAccount':
-      return { kategori: 'Manajemen User', aksi: 'Ubah akun login', detail: `${input.nama} (${input.username})` }
-    case 'deleteLoginAccount':
-      return { kategori: 'Manajemen User', aksi: 'Hapus akun login', detail: `ID #${input.id}` }
-    case 'addJabatan':
-      return { kategori: 'Jabatan', aksi: 'Tambah jabatan', detail: input.nama }
-    case 'updateJabatan':
-      return { kategori: 'Jabatan', aksi: 'Ubah jabatan', detail: input.nama }
-    case 'deleteJabatan':
-      return { kategori: 'Jabatan', aksi: 'Hapus jabatan', detail: `ID #${input.id}` }
-    case 'addBookmark':
-      return { kategori: 'Bookmark', aksi: 'Tambah bookmark', detail: `${input.nama} (${input.url})` }
-    case 'updateBookmark':
-      return { kategori: 'Bookmark', aksi: 'Ubah bookmark', detail: `${input.nama} (${input.url})` }
-    case 'deleteBookmark':
-      return { kategori: 'Bookmark', aksi: 'Hapus bookmark', detail: `ID #${input.id}` }
-    case 'addKendalaRS':
-      return { kategori: 'Kendala RS', aksi: 'Tambah catatan kendala', detail: `${input.no_ticket ? `Ticket ${input.no_ticket} - ` : ''}${input.judul}` }
-    case 'updateKendalaRS':
-      return { kategori: 'Kendala RS', aksi: 'Ubah catatan kendala', detail: `${input.no_ticket ? `Ticket ${input.no_ticket} - ` : ''}${input.judul}` }
-    case 'deleteKendalaRS':
-      return { kategori: 'Kendala RS', aksi: 'Hapus catatan kendala', detail: `ID #${input.id}` }
-    case 'saveBatch':
-      return { kategori: 'Jadwal', aksi: 'Simpan jadwal', detail: `Tanggal ${input.tanggal} (${result?.saved ?? 0} RS)` }
-    case 'saveBatchV2':
-      return { kategori: 'Jadwal V2', aksi: 'Simpan jadwal Dispatcher/Resolver', detail: `Tanggal ${input.tanggal} (${result?.saved ?? 0} RS)` }
-    case 'updateJagaUser':
-      return { kategori: 'Jadwal', aksi: 'Ubah PIC jaga', detail: `Jadwal #${input.id} → support #${input.userId}` }
-    case 'swapJagaUsers':
-      return { kategori: 'Jadwal', aksi: 'Tukar PIC jaga', detail: `Jadwal #${input.firstId} ↔ #${input.secondId}` }
-    case 'deleteBatch':
-      return { kategori: 'Jadwal', aksi: 'Hapus batch jadwal', detail: `Batch ${input.batchId}` }
-    case 'backupImport':
-      return { kategori: 'Sistem', aksi: 'Pulihkan backup', detail: `Versi ${input.data?.version ?? '-'}` }
-    case 'resetData':
-      return { kategori: 'Sistem', aksi: 'Reset data', detail: 'Data dikembalikan ke seed awal' }
-    default:
-      return null
-  }
-}
-
-async function logActivity(session, { kategori, aksi, detail = '' }) {
-  if (!session) return
-  try {
-    await execute(
-      'INSERT INTO log_aktivitas(actor_nama,actor_username,aksi,kategori,detail) VALUES(?,?,?,?,?)',
-      [session.nama || 'Admin', session.username || '-', aksi, kategori, String(detail || '').slice(0, 500)],
-    )
-  } catch (error) {
-    console.error('Activity log insert failed:', error)
-  }
-}
-
-async function listActivityLogs(filters = {}) {
-  const where = []
-  const args = []
-  if (filters.kategori) {
-    where.push('kategori=?')
-    args.push(String(filters.kategori))
-  }
-  if (filters.search) {
-    const q = `%${String(filters.search).trim()}%`
-    where.push('(actor_nama LIKE ? OR actor_username LIKE ? OR aksi LIKE ? OR detail LIKE ?)')
-    args.push(q, q, q, q)
-  }
-  const limit = Math.max(1, Math.min(500, Number(filters.limit) || 200))
-  args.push(limit)
-  return execute(
-    `SELECT * FROM log_aktivitas ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY id DESC LIMIT ?`,
-    args,
-  )
-}
-
 async function backupExport() {
   const tables = {}
-  for (const table of ['jabatan', 'akun_login', 'wilayah', 'shift', 'user', 'rumah_sakit', 'nama_support_jaga', 'jadwal_jaga_v2', 'bookmark', 'kendala_rs', 'log_aktivitas']) {
+  for (const table of ['jabatan', 'akun_login', 'wilayah', 'shift', 'user', 'rumah_sakit', 'nama_support_jaga', 'jadwal_jaga_v2', 'bookmark', 'kendala_rs']) {
     tables[table] = await execute(`SELECT * FROM ${table} ORDER BY id`)
   }
   return { version: 5, tables }
@@ -1481,15 +1364,6 @@ async function backupImport(data) {
             row.created_at,
             row.updated_at || row.created_at,
           ],
-        })
-      }
-    }
-    if (Array.isArray(data.tables.log_aktivitas)) {
-      await tx.execute({ sql: 'DELETE FROM log_aktivitas' })
-      for (const row of data.tables.log_aktivitas) {
-        await tx.execute({
-          sql: 'INSERT INTO log_aktivitas(id,actor_nama,actor_username,aksi,kategori,detail,created_at) VALUES(?,?,?,?,?,?,?)',
-          args: [row.id, row.actor_nama, row.actor_username, row.aksi, row.kategori, row.detail ?? '', row.created_at],
         })
       }
     }
@@ -1692,7 +1566,6 @@ async function dispatch(action, input, session) {
         WHERE ${where.join(' AND ')}
         ORDER BY j.tanggal DESC,s.nama,r.nama`, args)
     }
-    case 'activityLogs': return listActivityLogs(input.filters)
     case 'backupExport': return backupExport()
     case 'backupImport': return backupImport(input.data)
     case 'resetData': return resetData()
@@ -1766,10 +1639,6 @@ export async function handler(event) {
       if (isAdmin) {
         const token = signedSession({ type: 'admin', username: expectedUsername })
         const offlineExpiresAt = sessionExpiry(token)
-        await logActivity(
-          { nama: 'Admin Utama', username: expectedUsername },
-          { kategori: 'Autentikasi', aksi: 'Login', detail: 'Masuk ke aplikasi' },
-        )
         return jsonResponse(200, { authenticated: true, offlineExpiresAt }, {
           'Set-Cookie': cookie(token, SESSION_SECONDS),
         })
@@ -1792,10 +1661,6 @@ export async function handler(event) {
         sessionVersion: account.session_version,
       })
       const offlineExpiresAt = sessionExpiry(token)
-      await logActivity(
-        { nama: account.nama, username: account.username },
-        { kategori: 'Autentikasi', aksi: 'Login', detail: 'Masuk ke aplikasi' },
-      )
       return jsonResponse(200, { authenticated: true, offlineExpiresAt }, {
         'Set-Cookie': cookie(token, SESSION_SECONDS),
       })
@@ -1805,15 +1670,6 @@ export async function handler(event) {
   }
 
   if (method === 'POST' && action === 'logout') {
-    const session = readSession(event)
-    if (session) {
-      try {
-        const resolved = await authenticatedSession(event)
-        if (resolved) {
-          await logActivity(resolved, { kategori: 'Autentikasi', aksi: 'Logout', detail: 'Keluar dari aplikasi' })
-        }
-      } catch { /* abaikan kegagalan log saat logout */ }
-    }
     return jsonResponse(200, { authenticated: false }, { 'Set-Cookie': cookie('', 0) })
   }
 
@@ -1825,8 +1681,6 @@ export async function handler(event) {
     await initialize()
     const input = JSON.parse(event.body || '{}')
     const result = await dispatch(action, input, session)
-    const activity = buildActivityEntry(action, input, result)
-    if (activity) await logActivity(session, activity)
     return jsonResponse(200, { result })
   } catch (error) {
     const statusCode = error.statusCode || 500

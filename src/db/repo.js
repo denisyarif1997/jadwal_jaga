@@ -31,8 +31,6 @@ export const repo = {
     cachedCallApi('history', { filters: filters || {} }, { ttlMs: TTL_DYNAMIC }),
   historyV2: (filters) =>
     cachedCallApi('historyV2', { filters: filters || {} }, { ttlMs: TTL_DYNAMIC }),
-  activityLogs: (filters = {}) =>
-    cachedCallApi('activityLogs', filters, { ttlMs: TTL_DYNAMIC }),
   activeScheduleShares: () =>
     cachedCallApi('activeScheduleShares', {}, { skipCache: true }),
 

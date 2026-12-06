@@ -23,7 +23,6 @@ const READ_ACTIONS = new Set([
   'existingDate',
   'history',
   'historyV2',
-  'activityLogs',
   'activeScheduleShares',
   'existingDateV2',
   'backupExport',
@@ -64,33 +63,28 @@ const WRITE_INVALIDATE = {
   addBookmark: ['bookmarks:{}'],
   updateBookmark: ['bookmarks:{}'],
   deleteBookmark: ['bookmarks:{}'],
-  addKendalaRS: ['kendalaRS:{}', 'activityLogs:{}'],
-  updateKendalaRS: ['kendalaRS:{}', 'activityLogs:{}'],
-  deleteKendalaRS: ['kendalaRS:{}', 'activityLogs:{}'],
+  addKendalaRS: ['kendalaRS:{}'],
+  updateKendalaRS: ['kendalaRS:{}'],
+  deleteKendalaRS: ['kendalaRS:{}'],
   backupImport: ['kendalaRS:{}'],
   resetData: ['kendalaRS:{}'],
   saveBatch: [
     'history:{}',
-    'activityLogs:{}',
     'historyWindow:{"days":7}',
     'historyWindow:{"days":30}',
   ],
-  saveBatchV2: ['activityLogs:{}'],
   updateJagaUser: [
     'history:{}',
-    'activityLogs:{}',
     'historyWindow:{"days":7}',
     'historyWindow:{"days":30}',
   ],
   swapJagaUsers: [
     'history:{}',
-    'activityLogs:{}',
     'historyWindow:{"days":7}',
     'historyWindow:{"days":30}',
   ],
   deleteBatch: [
     'history:{}',
-    'activityLogs:{}',
     'historyWindow:{"days":7}',
     'historyWindow:{"days":30}',
   ],
@@ -107,7 +101,6 @@ function ttlFor(action) {
     action === 'historyWindow' ||
     action === 'history' ||
     action === 'existingDate' ||
-    action === 'activityLogs' ||
     action === 'kendalaRS' ||
     action === 'historyV2'
   ) {

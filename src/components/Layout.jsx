@@ -51,7 +51,6 @@ const PAGES = [
   { to: '/statistik', label: 'Statistik', icon: 'chart', group: 'Laporan', tab: true },
   { to: '/laporan-bulanan', label: 'Laporan bulanan', icon: 'report', group: 'Laporan' },
   { to: '/laporan-dispatcher-resolver', label: 'Laporan D/R', icon: 'report', group: 'Laporan' },
-  { to: '/aktivitas', label: 'Log aktivitas', short: 'Aktivitas', icon: 'activity', group: 'Sistem' },
   // { to: '/backup', label: 'Backup data', short: 'Backup', icon: 'database', group: 'Sistem' },
 ]
 const GROUPS = [...new Set(PAGES.map((p) => p.group))]

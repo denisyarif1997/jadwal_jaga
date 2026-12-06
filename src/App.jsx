@@ -12,7 +12,6 @@ import ManajemenUser from './pages/ManajemenUser'
 import Bookmark from './pages/Bookmark'
 import Riwayat from './pages/Riwayat'
 import Statistik from './pages/Statistik'
-import Aktivitas from './pages/Aktivitas'
 import Backup from './pages/Backup'
 import Shift from './pages/Shift'
 import LaporanBulanan from './pages/LaporanBulanan'
@@ -39,7 +38,6 @@ export default function App() {
           <Route path="/laporan-bulanan" element={<LaporanBulanan />} />
           <Route path="/laporan-dispatcher-resolver" element={<LaporanDispatcherResolver />} />
           <Route path="/kendala-rs" element={<KendalaRS />} />
-          <Route path="/aktivitas" element={<Aktivitas />} />
           <Route path="/backup" element={<Backup />} />
         </Route>
       </Routes>

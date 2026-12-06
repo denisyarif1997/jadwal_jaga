@@ -758,19 +758,8 @@ describe('Turso API authentication and data access', () => {
 
     const logsResponse = await handler(makeEvent('POST', {
       action: 'activityLogs',
-      filters: {},
     }, sessionCookie))
-    expect(logsResponse.statusCode).toBe(200)
-    const logRows = JSON.parse(logsResponse.body).result
-    expect(logRows.some((row) => row.kategori === 'Autentikasi' && row.aksi === 'Login')).toBe(true)
-    expect(logRows.some((row) => row.kategori === 'Jadwal' && row.aksi === 'Tukar PIC jaga')).toBe(true)
-
-    const filteredLogsResponse = await handler(makeEvent('POST', {
-      action: 'activityLogs',
-      filters: { kategori: 'Bookmark' },
-    }, sessionCookie))
-    const filteredLogs = JSON.parse(filteredLogsResponse.body).result
-    expect(filteredLogs.length).toBeGreaterThan(0)
-    expect(filteredLogs.every((row) => row.kategori === 'Bookmark')).toBe(true)
+    expect(logsResponse.statusCode).toBe(404)
+    expect(JSON.parse(logsResponse.body).error).toBe('Operasi database tidak dikenal')
   })
 })
