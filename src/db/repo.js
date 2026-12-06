@@ -17,6 +17,8 @@ export const repo = {
   shiftAll: () => cachedCallApi('shiftAll', {}, { ttlMs: TTL_REF }),
 
   bookmarks: () => cachedCallApi('bookmarks', {}, { ttlMs: TTL_REF }),
+  panduanPenanganan: () =>
+    cachedCallApi('panduanPenanganan', {}, { ttlMs: TTL_DYNAMIC }),
   kendalaRS: () => cachedCallApi('kendalaRS', {}, { ttlMs: TTL_DYNAMIC }),
   activeSupport: () => cachedCallApi('activeSupport', {}, { ttlMs: TTL_REF }),
 
@@ -88,6 +90,10 @@ export const repo = {
   updateBookmark: (id, nama, url, deskripsi) =>
     cachedCallApi('updateBookmark', { id, nama, url, deskripsi }),
   deleteBookmark: (id) => cachedCallApi('deleteBookmark', { id }),
+
+  addPanduanPenanganan: (guide) => cachedCallApi('addPanduanPenanganan', guide),
+  updatePanduanPenanganan: (guide) => cachedCallApi('updatePanduanPenanganan', guide),
+  deletePanduanPenanganan: (id) => cachedCallApi('deletePanduanPenanganan', { id }),
 
   addKendalaRS: (kendala) => cachedCallApi('addKendalaRS', kendala),
   updateKendalaRS: (kendala) => cachedCallApi('updateKendalaRS', kendala),

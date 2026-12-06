@@ -125,7 +125,7 @@ describe('cachedCallApi fallback', () => {
     await expect(cachedCallApi('backupImport', { data: {} }, { skipCache: true }))
       .resolves.toEqual({ imported: true })
 
-    expect(cacheDelMany).toHaveBeenCalledWith(['kendalaRS:{}'])
+    expect(cacheDelMany).toHaveBeenCalledWith(['kendalaRS:{}', 'panduanPenanganan:{}'])
     expect(cacheDelPrefix).toHaveBeenCalledWith('historyV2:')
   })
 

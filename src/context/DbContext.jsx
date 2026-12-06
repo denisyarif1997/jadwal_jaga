@@ -40,6 +40,7 @@ function hasOfflineSession() {
 export function DbProvider({ children }) {
   const [ready, setReady] = useState(false)
   const [authenticated, setAuthenticated] = useState(false)
+  const [canManageGuides, setCanManageGuides] = useState(false)
   const [offlineMode, setOfflineModeState] = useState(false)
   const [error, setError] = useState('')
   const [revision, setRevision] = useState(0)
@@ -49,6 +50,7 @@ export function DbProvider({ children }) {
     getSession()
       .then(({ authenticated: hasSession, offlineExpiresAt }) => {
         setAuthenticated(hasSession)
+        setCanManageGuides(Boolean(hasSession))
         if (hasSession) saveOfflineSession(offlineExpiresAt)
         else clearOfflineSession()
         setOfflineMode(false)
@@ -59,6 +61,7 @@ export function DbProvider({ children }) {
           setOfflineMode(true)
           setOfflineModeState(true)
           setAuthenticated(true)
+          setCanManageGuides(false)
         } else {
           setError(cause.message)
         }
@@ -72,6 +75,7 @@ export function DbProvider({ children }) {
       setOfflineMode(false)
       setOfflineModeState(false)
       setAuthenticated(false)
+      setCanManageGuides(false)
     }
     const enterOfflineMode = () => {
       setOfflineMode(true)
@@ -94,6 +98,7 @@ export function DbProvider({ children }) {
   const login = async (username, password) => {
     const session = await loginRequest(username, password)
     saveOfflineSession(session.offlineExpiresAt)
+    setCanManageGuides(true)
     setOfflineMode(false)
     setOfflineModeState(false)
     setError('')
@@ -107,6 +112,7 @@ export function DbProvider({ children }) {
       setOfflineMode(false)
       setOfflineModeState(false)
       setAuthenticated(false)
+      setCanManageGuides(false)
     }
   }
 
@@ -124,7 +130,7 @@ export function DbProvider({ children }) {
   }
 
   return (
-    <DbContext.Provider value={{ refresh, revision, login, logout, offlineMode }}>
+    <DbContext.Provider value={{ refresh, revision, login, logout, offlineMode, canManageGuides }}>
       <NetworkLoading />
       {authenticated ? children : <LoginForm onLogin={login} />}
     </DbContext.Provider>

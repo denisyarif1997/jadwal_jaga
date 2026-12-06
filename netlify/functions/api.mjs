@@ -120,6 +120,20 @@ const schema = [
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
     updated_at TEXT NOT NULL DEFAULT (datetime('now'))
   )`,
+  `CREATE TABLE IF NOT EXISTS panduan_penanganan (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    kategori TEXT NOT NULL,
+    judul TEXT NOT NULL,
+    gejala TEXT NOT NULL,
+    langkah TEXT NOT NULL,
+    no_ticket TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+    updated_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+  )`,
+  `CREATE TABLE IF NOT EXISTS panduan_seed_status (
+    id INTEGER PRIMARY KEY CHECK(id=1),
+    seeded_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+  )`,
   'CREATE INDEX IF NOT EXISTS idx_jaga_tanggal ON nama_support_jaga(tanggal)',
   'CREATE INDEX IF NOT EXISTS idx_jaga_user ON nama_support_jaga(user_id)',
   'CREATE INDEX IF NOT EXISTS idx_jaga_rs ON nama_support_jaga(rumah_sakit_id)',
@@ -430,6 +444,7 @@ async function initialize() {
           }
         }
       })
+      await seedInitialGuides()
       await migrateLegacyScheduleShareTokens()
     })().catch((error) => {
       initialized = null
@@ -437,6 +452,47 @@ async function initialize() {
     })
   }
   return initialized
+}
+
+async function seedInitialGuides() {
+  const guides = [
+    {
+      kategori: 'Aplikasi',
+      judul: 'Aplikasi error atau gagal menyimpan',
+      gejala: 'Halaman kosong, pesan error muncul, proses terus memuat, atau perubahan gagal tersimpan.',
+      langkah: '1. Pastikan koneksi internet stabil.\n2. Muat ulang halaman satu kali dan coba kembali.\n3. Jika perubahan gagal, periksa data terlebih dahulu sebelum mengirim ulang agar tidak membuat duplikat.\n4. Catat waktu kejadian, menu yang digunakan, pesan error, dan tangkapan layar.\n5. Laporkan ke admin dengan informasi tersebut.',
+    },
+    {
+      kategori: 'Server',
+      judul: 'Server atau database tidak dapat diakses',
+      gejala: 'Aplikasi menampilkan pesan koneksi gagal atau banner mode baca saja.',
+      langkah: '1. Periksa koneksi internet dan coba buka halaman kembali.\n2. Jika mode baca saja aktif, jangan melakukan perubahan karena data tidak dapat disimpan.\n3. Jangan mengulang pengiriman data berkali-kali.\n4. Catat waktu kejadian dan pesan yang tampil, lalu hubungi admin untuk pemeriksaan layanan server dan database.\n5. Sertakan nomor tiket jika sudah dibuat.',
+    },
+    {
+      kategori: 'Akun',
+      judul: 'Tidak bisa masuk ke aplikasi',
+      gejala: 'Login ditolak atau sesi berakhir.',
+      langkah: '1. Pastikan alamat email dan kata sandi yang digunakan benar.\n2. Muat ulang halaman login dan coba kembali satu kali.\n3. Jika masih gagal, hubungi admin untuk pemeriksaan atau reset akses.\n4. Jangan membagikan kata sandi melalui tiket atau pesan.',
+    },
+    {
+      kategori: 'Jadwal',
+      judul: 'Jadwal tidak muncul atau belum terlihat',
+      gejala: 'Jadwal yang dicari tidak tampil di riwayat atau dashboard.',
+      langkah: '1. Pastikan tanggal, shift, dan filter yang dipilih sudah benar.\n2. Muat ulang halaman satu kali.\n3. Periksa menu Riwayat Jaga untuk memastikan jadwal tersimpan.\n4. Jika tetap tidak ditemukan, laporkan tanggal, shift, dan menu terkait ke admin. Hindari membuat jadwal ulang sebelum status penyimpanan dipastikan.',
+    },
+  ]
+
+  await transaction(async (tx) => {
+    const initialized = await execute('SELECT id FROM panduan_seed_status WHERE id=1', [], tx)
+    if (initialized.length) return
+    for (const guide of guides) {
+      await tx.execute({
+        sql: 'INSERT INTO panduan_penanganan(kategori,judul,gejala,langkah) VALUES(?,?,?,?)',
+        args: [guide.kategori, guide.judul, guide.gejala, guide.langkah],
+      })
+    }
+    await tx.execute({ sql: 'INSERT INTO panduan_seed_status(id) VALUES(1)' })
+  })
 }
 
 async function migrateLegacyScheduleShareTokens() {
@@ -1051,12 +1107,65 @@ async function listBookmarks() {
   return execute('SELECT * FROM bookmark ORDER BY nama COLLATE NOCASE, id DESC')
 }
 
+async function listPanduanPenanganan() {
+  return execute('SELECT * FROM panduan_penanganan ORDER BY kategori COLLATE NOCASE, judul COLLATE NOCASE, id DESC')
+}
+
 function optionalText(value, label, maxLength = 500) {
   if (value === null || value === undefined) return ''
   if (typeof value !== 'string') throw badRequest(`${label} tidak valid`)
   const text = value.trim()
   if (text.length > maxLength) throw badRequest(`${label} maksimal ${maxLength} karakter`)
   return text
+}
+
+function validatePanduanInput(input) {
+  return {
+    kategori: requiredText(input.kategori, 'Kategori panduan', 80),
+    judul: requiredText(input.judul, 'Judul panduan', 150),
+    gejala: requiredText(input.gejala, 'Gejala', 1000),
+    langkah: requiredText(input.langkah, 'Langkah penanganan', 5000),
+    no_ticket: optionalText(input.no_ticket, 'No. tiket referensi', 100),
+  }
+}
+
+function requireGuideManager(session) {
+  if (!['admin', 'account'].includes(session?.type)) {
+    throw Object.assign(new Error('Sesi tidak memiliki akses untuk mengelola panduan'), { statusCode: 403 })
+  }
+}
+
+async function addPanduanPenanganan(input) {
+  const guide = validatePanduanInput(input)
+  await execute(
+    'INSERT INTO panduan_penanganan(kategori,judul,gejala,langkah,no_ticket) VALUES(?,?,?,?,?)',
+    [guide.kategori, guide.judul, guide.gejala, guide.langkah, guide.no_ticket],
+  )
+  return { saved: true }
+}
+
+async function updatePanduanPenanganan(input) {
+  const id = Number(input.id)
+  if (!Number.isInteger(id) || id < 1) throw badRequest('Panduan tidak valid')
+  const guide = validatePanduanInput(input)
+  const existing = await execute('SELECT id FROM panduan_penanganan WHERE id=?', [id])
+  if (!existing.length) throw Object.assign(new Error('Panduan tidak ditemukan'), { statusCode: 404 })
+  await execute(
+    `UPDATE panduan_penanganan
+     SET kategori=?,judul=?,gejala=?,langkah=?,no_ticket=?,updated_at=datetime('now','localtime')
+     WHERE id=?`,
+    [guide.kategori, guide.judul, guide.gejala, guide.langkah, guide.no_ticket, id],
+  )
+  return { saved: true }
+}
+
+async function deletePanduanPenanganan(idValue) {
+  const id = Number(idValue)
+  if (!Number.isInteger(id) || id < 1) throw badRequest('Panduan tidak valid')
+  const existing = await execute('SELECT id FROM panduan_penanganan WHERE id=?', [id])
+  if (!existing.length) throw Object.assign(new Error('Panduan tidak ditemukan'), { statusCode: 404 })
+  await execute('DELETE FROM panduan_penanganan WHERE id=?', [id])
+  return { deleted: true }
 }
 
 function validateBookmarkUrl(value) {
@@ -1236,10 +1345,10 @@ async function deleteKendalaRS(idValue) {
 
 async function backupExport() {
   const tables = {}
-  for (const table of ['jabatan', 'akun_login', 'wilayah', 'shift', 'user', 'rumah_sakit', 'nama_support_jaga', 'jadwal_jaga_v2', 'bookmark', 'kendala_rs']) {
+  for (const table of ['jabatan', 'akun_login', 'wilayah', 'shift', 'user', 'rumah_sakit', 'nama_support_jaga', 'jadwal_jaga_v2', 'bookmark', 'kendala_rs', 'panduan_penanganan']) {
     tables[table] = await execute(`SELECT * FROM ${table} ORDER BY id`)
   }
-  return { version: 5, tables }
+  return { version: 6, tables }
 }
 
 async function backupImport(data) {
@@ -1254,21 +1363,25 @@ async function backupImport(data) {
   const isVersion5 = data?.version === 5
     && Array.isArray(data?.tables?.jadwal_jaga_v2)
     && Array.isArray(data?.tables?.kendala_rs)
+  const isVersion6 = data?.version === 6
+    && Array.isArray(data?.tables?.jadwal_jaga_v2)
+    && Array.isArray(data?.tables?.kendala_rs)
+    && Array.isArray(data?.tables?.panduan_penanganan)
   const hasAccountTables = Array.isArray(data?.tables?.jabatan) && Array.isArray(data?.tables?.akun_login)
-  if ((!isVersion1 && !isVersion2 && !isVersion3 && !isVersion4 && !isVersion5)
+  if ((!isVersion1 && !isVersion2 && !isVersion3 && !isVersion4 && !isVersion5 && !isVersion6)
     || !hasCoreTables
-    || ((isVersion2 || isVersion3 || isVersion4 || isVersion5) && !hasAccountTables)) {
+    || ((isVersion2 || isVersion3 || isVersion4 || isVersion5 || isVersion6) && !hasAccountTables)) {
     throw new Error('File backup deni-workspace tidak valid')
   }
   await transaction(async (tx) => {
     for (const table of ['jadwal_jaga_v2', 'nama_support_jaga', 'kendala_rs', 'rumah_sakit', 'user', 'wilayah', 'shift']) {
       await tx.execute({ sql: `DELETE FROM ${table}` })
     }
-    if (isVersion2 || isVersion3 || isVersion4 || isVersion5) {
+    if (isVersion2 || isVersion3 || isVersion4 || isVersion5 || isVersion6) {
       await tx.execute({ sql: 'DELETE FROM akun_login' })
       await tx.execute({ sql: 'DELETE FROM jabatan' })
     }
-    if (isVersion2 || isVersion3 || isVersion4 || isVersion5) {
+    if (isVersion2 || isVersion3 || isVersion4 || isVersion5 || isVersion6) {
       for (const row of data.tables.jabatan) {
         await tx.execute({
           sql: 'INSERT INTO jabatan(id,nama,created_at) VALUES(?,?,?)',
@@ -1317,7 +1430,7 @@ async function backupImport(data) {
         args: [row.id, row.nama, row.iprs, row.tingkat_keramaian_grup, row.wilayah_id, row.aktif, JSON.stringify(parseHospitalContacts(row.kontak_it)), row.created_at],
       })
     }
-    if (isVersion3 || isVersion4 || isVersion5) {
+    if (isVersion3 || isVersion4 || isVersion5 || isVersion6) {
       for (const row of data.tables.jadwal_jaga_v2) {
         await tx.execute({
           sql: `INSERT INTO jadwal_jaga_v2
@@ -1342,7 +1455,7 @@ async function backupImport(data) {
         })
       }
     }
-    if (isVersion4 || isVersion5) {
+    if (isVersion4 || isVersion5 || isVersion6) {
       for (const row of data.tables.kendala_rs) {
         await tx.execute({
           sql: `INSERT INTO kendala_rs
@@ -1361,6 +1474,25 @@ async function backupImport(data) {
             row.pinned ? 1 : 0,
             row.created_by_name || null,
             row.updated_by_name || null,
+            row.created_at,
+            row.updated_at || row.created_at,
+          ],
+        })
+      }
+    }
+    if (Array.isArray(data.tables.panduan_penanganan)) {
+      await tx.execute({ sql: 'DELETE FROM panduan_penanganan' })
+      for (const row of data.tables.panduan_penanganan) {
+        await tx.execute({
+          sql: `INSERT INTO panduan_penanganan(id,kategori,judul,gejala,langkah,no_ticket,created_at,updated_at)
+            VALUES(?,?,?,?,?,?,?,?)`,
+          args: [
+            row.id,
+            row.kategori,
+            row.judul,
+            row.gejala,
+            row.langkah,
+            row.no_ticket ?? '',
             row.created_at,
             row.updated_at || row.created_at,
           ],
@@ -1473,6 +1605,16 @@ async function dispatch(action, input, session) {
       await execute('DELETE FROM shift WHERE id=?', [input.id])
       return { deleted: true }
     case 'bookmarks': return listBookmarks()
+    case 'panduanPenanganan': return listPanduanPenanganan()
+    case 'addPanduanPenanganan':
+      requireGuideManager(session)
+      return addPanduanPenanganan(input)
+    case 'updatePanduanPenanganan':
+      requireGuideManager(session)
+      return updatePanduanPenanganan(input)
+    case 'deletePanduanPenanganan':
+      requireGuideManager(session)
+      return deletePanduanPenanganan(input.id)
     case 'addBookmark': return addBookmark(input)
     case 'updateBookmark': return updateBookmark(input)
     case 'deleteBookmark': return deleteBookmark(input.id)
@@ -1486,8 +1628,10 @@ async function dispatch(action, input, session) {
         LEFT JOIN wilayah w ON w.id=u.wilayah_id
         WHERE u.aktif=1 ORDER BY u.nama`)
     case 'historyWindow':
-      return execute(`SELECT user_id,rumah_sakit_id,shift_id,bobot,tanggal FROM nama_support_jaga
-        WHERE tanggal>=date('now','localtime',?) ORDER BY tanggal ASC,id ASC`,
+      return execute(`SELECT j.user_id,j.rumah_sakit_id,j.shift_id,j.bobot,j.tanggal,u.nama AS support_nama
+        FROM nama_support_jaga j
+        JOIN user u ON u.id=j.user_id
+        WHERE j.tanggal>=date('now','localtime',?) ORDER BY j.tanggal ASC,j.id ASC`,
       [`-${Math.max(1, Math.min(365, Number(input.days) || 30))} days`])
     case 'existingDate':
       return input.shiftId === undefined

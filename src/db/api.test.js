@@ -167,6 +167,65 @@ describe('Turso API authentication and data access', () => {
     expect(JSON.parse(accountSession.body).authenticated).toBe(true)
     const accountUsersResponse = await handler(makeEvent('POST', { action: 'users' }, accountCookie))
     expect(accountUsersResponse.statusCode).toBe(200)
+    const accountGuidesResponse = await handler(makeEvent('POST', { action: 'panduanPenanganan' }, accountCookie))
+    expect(accountGuidesResponse.statusCode).toBe(200)
+    expect(JSON.parse(accountGuidesResponse.body).result.length).toBeGreaterThan(0)
+    const accountAddGuideResponse = await handler(makeEvent('POST', {
+      action: 'addPanduanPenanganan',
+      kategori: 'Aplikasi',
+      judul: 'Panduan tidak boleh dibuat support',
+      gejala: 'Uji izin',
+      langkah: 'Uji izin',
+    }, accountCookie))
+    expect(accountAddGuideResponse.statusCode).toBe(200)
+    const accountGuideRowsResponse = await handler(makeEvent('POST', { action: 'panduanPenanganan' }, accountCookie))
+    const accountGuide = JSON.parse(accountGuideRowsResponse.body).result.find(
+      (guide) => guide.judul === 'Panduan tidak boleh dibuat support',
+    )
+    expect(accountGuide.no_ticket).toBe('')
+    const accountUpdateGuideResponse = await handler(makeEvent('POST', {
+      action: 'updatePanduanPenanganan',
+      id: accountGuide.id,
+      kategori: accountGuide.kategori,
+      judul: 'Panduan support diperbarui',
+      gejala: accountGuide.gejala,
+      langkah: accountGuide.langkah,
+      no_ticket: 'INC-SUPPORT-001',
+    }, accountCookie))
+    expect(accountUpdateGuideResponse.statusCode).toBe(200)
+    const accountDeleteGuideResponse = await handler(makeEvent('POST', {
+      action: 'deletePanduanPenanganan',
+      id: accountGuide.id,
+    }, accountCookie))
+    expect(accountDeleteGuideResponse.statusCode).toBe(200)
+
+    const initialGuidesResponse = await handler(makeEvent('POST', { action: 'panduanPenanganan' }, sessionCookie))
+    const initialGuides = JSON.parse(initialGuidesResponse.body).result
+    expect(initialGuides.some((guide) => guide.judul === 'Server atau database tidak dapat diakses')).toBe(true)
+    const addGuideResponse = await handler(makeEvent('POST', {
+      action: 'addPanduanPenanganan',
+      kategori: 'Aplikasi',
+      judul: 'Aplikasi tidak bisa memuat data',
+      gejala: 'Halaman menampilkan pesan gagal memuat.',
+      langkah: 'Periksa koneksi, lalu hubungi admin.',
+      no_ticket: '',
+    }, sessionCookie))
+    expect(addGuideResponse.statusCode).toBe(200)
+    const addedGuidesResponse = await handler(makeEvent('POST', { action: 'panduanPenanganan' }, sessionCookie))
+    const addedGuide = JSON.parse(addedGuidesResponse.body).result.find(
+      (guide) => guide.judul === 'Aplikasi tidak bisa memuat data',
+    )
+    expect(addedGuide.no_ticket).toBe('')
+    const updateGuideResponse = await handler(makeEvent('POST', {
+      action: 'updatePanduanPenanganan',
+      id: addedGuide.id,
+      kategori: addedGuide.kategori,
+      judul: addedGuide.judul,
+      gejala: addedGuide.gejala,
+      langkah: addedGuide.langkah,
+      no_ticket: 'INC-2026-002',
+    }, sessionCookie))
+    expect(updateGuideResponse.statusCode).toBe(200)
 
     const disableAccountResponse = await handler(makeEvent('POST', {
       action: 'updateLoginAccount',
@@ -414,7 +473,7 @@ describe('Turso API authentication and data access', () => {
 
     const backupResponse = await handler(makeEvent('POST', { action: 'backupExport' }, sessionCookie))
     const backup = JSON.parse(backupResponse.body).result
-    expect(backup.version).toBe(5)
+    expect(backup.version).toBe(6)
     expect(JSON.parse(backup.tables.rumah_sakit.find((hospital) => hospital.id === testHospital.id).kontak_it)).toHaveLength(2)
     expect(backup.tables.user).toHaveLength(8)
     expect(backup.tables.user.find((user) => user.id === dispatcher.id).login_account_id).toBe(accountRows[0].id)
@@ -423,6 +482,7 @@ describe('Turso API authentication and data access', () => {
     expect(backup.tables.jabatan).toHaveLength(1)
     expect(backup.tables.bookmark).toHaveLength(1)
     expect(backup.tables.kendala_rs).toHaveLength(1)
+    expect(backup.tables.panduan_penanganan.find((guide) => guide.judul === 'Aplikasi tidak bisa memuat data').no_ticket).toBe('INC-2026-002')
 
     const deleteBookmarkResponse = await handler(makeEvent('POST', {
       action: 'deleteBookmark',
@@ -434,6 +494,11 @@ describe('Turso API authentication and data access', () => {
       id: kendalaRows[0].id,
     }, sessionCookie))
     expect(deleteKendalaResponse.statusCode).toBe(200)
+    const deleteGuideResponse = await handler(makeEvent('POST', {
+      action: 'deletePanduanPenanganan',
+      id: addedGuide.id,
+    }, sessionCookie))
+    expect(deleteGuideResponse.statusCode).toBe(200)
     const afterDeleteBookmarks = await handler(makeEvent('POST', { action: 'bookmarks' }, sessionCookie))
     expect(JSON.parse(afterDeleteBookmarks.body).result).toHaveLength(0)
     const afterDeleteKendala = await handler(makeEvent('POST', { action: 'kendalaRS' }, sessionCookie))
@@ -457,6 +522,13 @@ describe('Turso API authentication and data access', () => {
       created_by_name: 'Admin Utama',
       updated_by_name: 'Support Baru',
     })
+    const restoredGuides = await handler(makeEvent('POST', { action: 'panduanPenanganan' }, sessionCookie))
+    expect(JSON.parse(restoredGuides.body).result).toContainEqual(
+      expect.objectContaining({
+        judul: 'Aplikasi tidak bisa memuat data',
+        no_ticket: 'INC-2026-002',
+      }),
+    )
     const restoredAccounts = await handler(makeEvent('POST', { action: 'loginAccounts' }, sessionCookie))
     expect(JSON.parse(restoredAccounts.body).result).toHaveLength(1)
     const restoredUsers = await handler(makeEvent('POST', { action: 'users' }, sessionCookie))
@@ -699,6 +771,15 @@ describe('Turso API authentication and data access', () => {
     const historyRows = JSON.parse(historyResponse.body).result
     expect(historyRows).toHaveLength(2)
     expect(historyRows[0]).toHaveProperty('wilayah_id')
+
+    const historyWindowResponse = await handler(makeEvent('POST', {
+      action: 'historyWindow',
+      days: 30,
+    }, sessionCookie))
+    expect(historyWindowResponse.statusCode).toBe(200)
+    expect(JSON.parse(historyWindowResponse.body).result).toContainEqual(
+      expect.objectContaining({ support_nama: expect.any(String) }),
+    )
 
     const rowOne = historyRows.find((row) => row.rumah_sakit_id === 1)
     const rowTwo = historyRows.find((row) => row.rumah_sakit_id === 2)
