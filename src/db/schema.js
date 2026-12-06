@@ -32,6 +32,7 @@ CREATE TABLE IF NOT EXISTS rumah_sakit (
   tingkat_keramaian_grup TEXT NOT NULL DEFAULT 'hijau' CHECK(tingkat_keramaian_grup IN ('hijau','kuning','merah')),
   wilayah_id INTEGER REFERENCES wilayah(id) ON DELETE SET NULL,
   aktif INTEGER NOT NULL DEFAULT 1,
+  kontak_it TEXT NOT NULL DEFAULT '[]',
   created_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
 );
 CREATE TABLE IF NOT EXISTS nama_support_jaga (
@@ -132,6 +133,9 @@ export function migrate(db) {
   const rsCols = db.exec("PRAGMA table_info(rumah_sakit)")[0]?.values.map((row) => row[1]) ?? []
   if (!rsCols.includes('wilayah_id')) {
     db.run('ALTER TABLE rumah_sakit ADD COLUMN wilayah_id INTEGER REFERENCES wilayah(id) ON DELETE SET NULL')
+  }
+  if (!rsCols.includes('kontak_it')) {
+    db.run("ALTER TABLE rumah_sakit ADD COLUMN kontak_it TEXT NOT NULL DEFAULT '[]'")
   }
   const userCols = db.exec("PRAGMA table_info(user)")[0]?.values.map((row) => row[1]) ?? []
   if (!userCols.includes('wilayah_id')) {

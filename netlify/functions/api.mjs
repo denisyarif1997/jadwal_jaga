@@ -63,6 +63,7 @@ const schema = [
     tingkat_keramaian_grup TEXT NOT NULL DEFAULT 'hijau' CHECK(tingkat_keramaian_grup IN ('hijau','kuning','merah')),
     wilayah_id INTEGER REFERENCES wilayah(id) ON DELETE SET NULL,
     aktif INTEGER NOT NULL DEFAULT 1,
+    kontak_it TEXT NOT NULL DEFAULT '[]',
     created_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
   )`,
   `CREATE TABLE IF NOT EXISTS nama_support_jaga (
@@ -383,6 +384,10 @@ async function initialize() {
       if (!jagaColumns.includes('shift_id')) {
         await execute('ALTER TABLE nama_support_jaga ADD COLUMN shift_id INTEGER REFERENCES shift(id) ON DELETE SET NULL')
       }
+      const hospitalColumns = (await execute('PRAGMA table_info(rumah_sakit)')).map((row) => row.name)
+      if (!hospitalColumns.includes('kontak_it')) {
+        await execute("ALTER TABLE rumah_sakit ADD COLUMN kontak_it TEXT NOT NULL DEFAULT '[]'")
+      }
       await execute(`UPDATE jadwal_share SET shift_id=(
         SELECT j.shift_id FROM nama_support_jaga j
         WHERE j.tanggal=jadwal_share.tanggal ORDER BY j.id LIMIT 1
@@ -686,8 +691,40 @@ async function deleteJabatan(idValue) {
 }
 
 async function listHospitals(where = '', args = []) {
-  return execute(`SELECT r.*, w.nama AS wilayah_nama FROM rumah_sakit r
+  const rows = await execute(`SELECT r.*, w.nama AS wilayah_nama FROM rumah_sakit r
     LEFT JOIN wilayah w ON w.id=r.wilayah_id ${where} ORDER BY r.nama`, args)
+  return rows.map((row) => ({ ...row, kontak_it: parseHospitalContacts(row.kontak_it) }))
+}
+
+function normalizeHospitalContacts(contacts) {
+  if (!Array.isArray(contacts)) throw badRequest('Daftar kontak IT tidak valid')
+  return contacts.reduce((result, contact) => {
+    if (!contact || typeof contact !== 'object' || Array.isArray(contact)) {
+      throw badRequest('Kontak IT tidak valid')
+    }
+    const nama = typeof contact.nama === 'string' ? contact.nama.trim() : ''
+    const noHp = typeof contact.no_hp === 'string' ? contact.no_hp.trim() : ''
+    if (!nama && !noHp) return result
+    const digits = noHp.replace(/\D/g, '')
+    if (!noHp || !/^[+\d\s()-]+$/.test(noHp) || digits.length < 7 || digits.length > 15) {
+      throw badRequest('Nomor kontak IT tidak valid')
+    }
+    result.push({ nama, no_hp: noHp })
+    return result
+  }, [])
+}
+
+function parseHospitalContacts(value) {
+  if (value === undefined || value === null || value === '') return []
+  let contacts = value
+  if (typeof value === 'string') {
+    try {
+      contacts = JSON.parse(value)
+    } catch {
+      throw new Error('Data kontak IT rumah sakit tidak valid')
+    }
+  }
+  return normalizeHospitalContacts(contacts)
 }
 
 async function importHospitals(rows) {
@@ -718,16 +755,22 @@ async function importHospitals(rows) {
         [row.iprs],
         tx,
       )
+      const hasContacts = Object.prototype.hasOwnProperty.call(row, 'kontak_it')
+      const kontakIt = hasContacts ? JSON.stringify(parseHospitalContacts(row.kontak_it)) : null
       if (existing.length) {
         await tx.execute({
-          sql: 'UPDATE rumah_sakit SET nama=?,iprs=?,tingkat_keramaian_grup=?,wilayah_id=?,aktif=? WHERE id=?',
-          args: [row.nama.trim(), row.iprs.trim(), row.grup, wilayahId, row.aktif, existing[0].id],
+          sql: hasContacts
+            ? 'UPDATE rumah_sakit SET nama=?,iprs=?,tingkat_keramaian_grup=?,wilayah_id=?,aktif=?,kontak_it=? WHERE id=?'
+            : 'UPDATE rumah_sakit SET nama=?,iprs=?,tingkat_keramaian_grup=?,wilayah_id=?,aktif=? WHERE id=?',
+          args: hasContacts
+            ? [row.nama.trim(), row.iprs.trim(), row.grup, wilayahId, row.aktif, kontakIt, existing[0].id]
+            : [row.nama.trim(), row.iprs.trim(), row.grup, wilayahId, row.aktif, existing[0].id],
         })
         updated++
       } else {
         await tx.execute({
-          sql: 'INSERT INTO rumah_sakit(nama,iprs,tingkat_keramaian_grup,wilayah_id,aktif) VALUES(?,?,?,?,?)',
-          args: [row.nama.trim(), row.iprs.trim(), row.grup, wilayahId, row.aktif],
+          sql: 'INSERT INTO rumah_sakit(nama,iprs,tingkat_keramaian_grup,wilayah_id,aktif,kontak_it) VALUES(?,?,?,?,?,?)',
+          args: [row.nama.trim(), row.iprs.trim(), row.grup, wilayahId, row.aktif, kontakIt || '[]'],
         })
         added++
       }
@@ -1313,7 +1356,7 @@ async function backupExport() {
   for (const table of ['jabatan', 'akun_login', 'wilayah', 'shift', 'user', 'rumah_sakit', 'nama_support_jaga', 'jadwal_jaga_v2', 'bookmark', 'kendala_rs', 'log_aktivitas']) {
     tables[table] = await execute(`SELECT * FROM ${table} ORDER BY id`)
   }
-  return { version: 4, tables }
+  return { version: 5, tables }
 }
 
 async function backupImport(data) {
@@ -1325,21 +1368,24 @@ async function backupImport(data) {
   const isVersion4 = data?.version === 4
     && Array.isArray(data?.tables?.jadwal_jaga_v2)
     && Array.isArray(data?.tables?.kendala_rs)
+  const isVersion5 = data?.version === 5
+    && Array.isArray(data?.tables?.jadwal_jaga_v2)
+    && Array.isArray(data?.tables?.kendala_rs)
   const hasAccountTables = Array.isArray(data?.tables?.jabatan) && Array.isArray(data?.tables?.akun_login)
-  if ((!isVersion1 && !isVersion2 && !isVersion3 && !isVersion4)
+  if ((!isVersion1 && !isVersion2 && !isVersion3 && !isVersion4 && !isVersion5)
     || !hasCoreTables
-    || ((isVersion2 || isVersion3 || isVersion4) && !hasAccountTables)) {
+    || ((isVersion2 || isVersion3 || isVersion4 || isVersion5) && !hasAccountTables)) {
     throw new Error('File backup deni-workspace tidak valid')
   }
   await transaction(async (tx) => {
     for (const table of ['jadwal_jaga_v2', 'nama_support_jaga', 'kendala_rs', 'rumah_sakit', 'user', 'wilayah', 'shift']) {
       await tx.execute({ sql: `DELETE FROM ${table}` })
     }
-    if (isVersion2 || isVersion3 || isVersion4) {
+    if (isVersion2 || isVersion3 || isVersion4 || isVersion5) {
       await tx.execute({ sql: 'DELETE FROM akun_login' })
       await tx.execute({ sql: 'DELETE FROM jabatan' })
     }
-    if (isVersion2 || isVersion3 || isVersion4) {
+    if (isVersion2 || isVersion3 || isVersion4 || isVersion5) {
       for (const row of data.tables.jabatan) {
         await tx.execute({
           sql: 'INSERT INTO jabatan(id,nama,created_at) VALUES(?,?,?)',
@@ -1384,11 +1430,11 @@ async function backupImport(data) {
     }
     for (const row of data.tables.rumah_sakit) {
       await tx.execute({
-        sql: 'INSERT INTO rumah_sakit(id,nama,iprs,tingkat_keramaian_grup,wilayah_id,aktif,created_at) VALUES(?,?,?,?,?,?,?)',
-        args: [row.id, row.nama, row.iprs, row.tingkat_keramaian_grup, row.wilayah_id, row.aktif, row.created_at],
+        sql: 'INSERT INTO rumah_sakit(id,nama,iprs,tingkat_keramaian_grup,wilayah_id,aktif,kontak_it,created_at) VALUES(?,?,?,?,?,?,?,?)',
+        args: [row.id, row.nama, row.iprs, row.tingkat_keramaian_grup, row.wilayah_id, row.aktif, JSON.stringify(parseHospitalContacts(row.kontak_it)), row.created_at],
       })
     }
-    if (isVersion3 || isVersion4) {
+    if (isVersion3 || isVersion4 || isVersion5) {
       for (const row of data.tables.jadwal_jaga_v2) {
         await tx.execute({
           sql: `INSERT INTO jadwal_jaga_v2
@@ -1413,7 +1459,7 @@ async function backupImport(data) {
         })
       }
     }
-    if (isVersion4) {
+    if (isVersion4 || isVersion5) {
       for (const row of data.tables.kendala_rs) {
         await tx.execute({
           sql: `INSERT INTO kendala_rs
@@ -1517,12 +1563,12 @@ async function dispatch(action, input, session) {
     case 'rumahSakit': return listHospitals()
     case 'activeRS': return listHospitals('WHERE r.aktif=1')
     case 'addRS':
-      await execute('INSERT INTO rumah_sakit(nama,iprs,tingkat_keramaian_grup,wilayah_id,aktif) VALUES(?,?,?,?,?)',
-        [input.nama, input.iprs, input.grup, input.wilayahId || null, input.aktif])
+      await execute('INSERT INTO rumah_sakit(nama,iprs,tingkat_keramaian_grup,wilayah_id,aktif,kontak_it) VALUES(?,?,?,?,?,?)',
+        [input.nama, input.iprs, input.grup, input.wilayahId || null, input.aktif, JSON.stringify(normalizeHospitalContacts(input.kontakIt || []))])
       return { saved: true }
     case 'updateRS':
-      await execute('UPDATE rumah_sakit SET nama=?,iprs=?,tingkat_keramaian_grup=?,wilayah_id=?,aktif=? WHERE id=?',
-        [input.nama, input.iprs, input.grup, input.wilayahId || null, input.aktif, input.id])
+      await execute('UPDATE rumah_sakit SET nama=?,iprs=?,tingkat_keramaian_grup=?,wilayah_id=?,aktif=?,kontak_it=? WHERE id=?',
+        [input.nama, input.iprs, input.grup, input.wilayahId || null, input.aktif, JSON.stringify(normalizeHospitalContacts(input.kontakIt || [])), input.id])
       return { saved: true }
     case 'deleteRS':
       await execute('DELETE FROM rumah_sakit WHERE id=?', [input.id])

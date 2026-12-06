@@ -8,6 +8,24 @@ import Pagination from '../components/Pagination'
 import { usePagination } from '../hooks/usePagination'
 import { toCsv, toIprsHref } from '../lib/format'
 
+const emptyForm = () => ({
+  id: null,
+  nama: '',
+  iprs: '',
+  tingkat_keramaian_grup: 'hijau',
+  wilayah_id: '',
+  aktif: 1,
+  kontak_it: [],
+})
+
+function toWhatsAppHref(phone) {
+  let digits = String(phone || '').replace(/\D/g, '')
+  if (digits.startsWith('00')) digits = digits.slice(2)
+  else if (digits.startsWith('0')) digits = `62${digits.slice(1)}`
+  else if (digits.startsWith('8')) digits = `62${digits}`
+  return digits ? `https://wa.me/${digits}` : ''
+}
+
 export default function RumahSakit() {
   const { refresh } = useDb()
   const [searchParams, setSearchParams] = useSearchParams()
@@ -15,7 +33,7 @@ export default function RumahSakit() {
   const search = searchParams.get('search') || ''
   const [filter, setFilter] = useState('')
   const [wilayahFilter, setWilayahFilter] = useState('')
-  const [form, setForm] = useState({ id: null, nama: '', iprs: '', tingkat_keramaian_grup: 'hijau', wilayah_id: '', aktif: 1 })
+  const [form, setForm] = useState(emptyForm)
   const [error, setError] = useState('')
   const [toast, setToast] = useState('')
   const [deleteId, setDeleteId] = useState(null)
@@ -42,14 +60,21 @@ export default function RumahSakit() {
     else nextParams.delete('search')
     setSearchParams(nextParams, { replace: true })
   }
+  const updateContact = (index, key, value) => {
+    setForm((current) => ({
+      ...current,
+      kontak_it: current.kontak_it.map((contact, contactIndex) =>
+        contactIndex === index ? { ...contact, [key]: value } : contact),
+    }))
+  }
   const submit = async (event) => {
     event.preventDefault()
     setError('')
     if (!form.nama.trim() || !form.iprs.trim()) return setError('Nama dan IPRS wajib diisi')
     try {
-      if (form.id) await repo.updateRS(form.id, form.nama.trim(), form.iprs.trim(), form.tingkat_keramaian_grup, form.wilayah_id || null, Number(form.aktif))
-      else await repo.addRS(form.nama.trim(), form.iprs.trim(), form.tingkat_keramaian_grup, form.wilayah_id || null, Number(form.aktif))
-      setForm({ id: null, nama: '', iprs: '', tingkat_keramaian_grup: 'hijau', wilayah_id: '', aktif: 1 })
+      if (form.id) await repo.updateRS(form.id, form.nama.trim(), form.iprs.trim(), form.tingkat_keramaian_grup, form.wilayah_id || null, Number(form.aktif), form.kontak_it)
+      else await repo.addRS(form.nama.trim(), form.iprs.trim(), form.tingkat_keramaian_grup, form.wilayah_id || null, Number(form.aktif), form.kontak_it)
+      setForm(emptyForm())
       load(); refresh(); notify(form.id ? 'Rumah sakit diperbarui' : 'Rumah sakit ditambahkan')
     } catch (cause) { setError(cause.message.includes('UNIQUE') ? 'IPRS sudah digunakan' : cause.message) }
   }
@@ -57,7 +82,7 @@ export default function RumahSakit() {
   const updateHospital = async (row, changes, message) => {
     try {
       const value = (key) => Object.prototype.hasOwnProperty.call(changes, key) ? changes[key] : row[key]
-      await repo.updateRS(row.id, value('nama'), value('iprs'), value('tingkat_keramaian_grup'), value('wilayah_id'), value('aktif'))
+      await repo.updateRS(row.id, value('nama'), value('iprs'), value('tingkat_keramaian_grup'), value('wilayah_id'), value('aktif'), value('kontak_it') || [])
       await load()
       refresh()
       if (message) notify(message)
@@ -80,13 +105,14 @@ export default function RumahSakit() {
 
   const exportCsv = () => {
     const csv = toCsv([
-      ['Nama', 'IPRS', 'Keramaian', 'Wilayah', 'Aktif'],
+      ['Nama', 'IPRS', 'Keramaian', 'Wilayah', 'Aktif', 'Kontak IT (JSON)'],
       ...rows.map((row) => [
         row.nama,
         row.iprs,
         row.tingkat_keramaian_grup,
         row.wilayah_nama || '',
         row.aktif ? 'Aktif' : 'Nonaktif',
+        JSON.stringify(row.kontak_it || []),
       ]),
     ])
     const url = URL.createObjectURL(new Blob(['\ufeff' + csv], { type: 'text/csv;charset=utf-8' }))
@@ -163,6 +189,7 @@ export default function RumahSakit() {
       const grupIndex = findColumn('keramaian', 'tingkat keramaian', 'grup')
       const wilayahIndex = findColumn('wilayah')
       const aktifIndex = findColumn('aktif', 'status')
+      const kontakIndex = findColumn('kontak it (json)', 'kontak_it')
       if (namaIndex < 0 || iprsIndex < 0) throw new Error('Header CSV wajib memuat Nama dan IPRS')
 
       const imported = []
@@ -176,13 +203,22 @@ export default function RumahSakit() {
         const grup = rawGrup === 'kuning' ? 'kuning' : rawGrup === 'merah' ? 'merah' : 'hijau'
         const rawAktif = (cells[aktifIndex] || '1').trim().toLowerCase()
         const aktif = ['0', 'false', 'nonaktif', 'tidak', 'off'].includes(rawAktif) ? 0 : 1
-        imported.push({
+        const importedRow = {
           nama,
           iprs,
           grup,
           wilayah: wilayahIndex >= 0 ? (cells[wilayahIndex] || '').trim() : '',
           aktif,
-        })
+        }
+        if (kontakIndex >= 0 && (cells[kontakIndex] || '').trim()) {
+          try {
+            importedRow.kontak_it = JSON.parse(cells[kontakIndex])
+          } catch {
+            throw new Error(`Baris ${i + 1}: JSON Kontak IT tidak valid`)
+          }
+          if (!Array.isArray(importedRow.kontak_it)) throw new Error(`Baris ${i + 1}: JSON Kontak IT harus berupa daftar`)
+        }
+        imported.push(importedRow)
       }
       setPendingImport(imported)
       setConfirmImport(true)
@@ -242,7 +278,20 @@ export default function RumahSakit() {
         <label><span className="label">Kode IPRS</span><input className="input" value={form.iprs} onChange={(e) => setForm({ ...form, iprs: e.target.value })}/></label>
         <label><span className="label">Keramaian</span><select className="input" value={form.tingkat_keramaian_grup} onChange={(e) => setForm({ ...form, tingkat_keramaian_grup: e.target.value })}><option value="hijau">Hijau</option><option value="kuning">Kuning</option><option value="merah">Merah</option></select></label>
         <label><span className="label">Wilayah</span><select className="input" value={form.wilayah_id} onChange={(e) => setForm({ ...form, wilayah_id: e.target.value })}><option value="">-</option>{wilayah.map((w) => <option key={w.id} value={w.id}>{w.nama}</option>)}</select></label>
-        <div className="md:col-span-4 flex items-end gap-2"><button className="btn-primary flex-1" type="submit">{form.id ? 'Simpan' : 'Tambah'}</button>{form.id && <button type="button" className="btn-secondary" onClick={() => setForm({ id: null, nama: '', iprs: '', tingkat_keramaian_grup: 'hijau', wilayah_id: '', aktif: 1 })}>Batal</button>}</div>
+        <fieldset className="md:col-span-4">
+          <legend className="label">Kontak No. IT</legend>
+          <div className="grid gap-2">
+            {form.kontak_it.map((contact, index) => (
+              <div key={index} className="grid gap-2 sm:grid-cols-[1fr_1fr_auto]">
+                <input className="input" aria-label={`Nama kontak IT ${index + 1}`} placeholder="Nama kontak (opsional)" value={contact.nama || ''} onChange={(event) => updateContact(index, 'nama', event.target.value)}/>
+                <input className="input" aria-label={`Nomor kontak IT ${index + 1}`} type="tel" placeholder="Nomor WhatsApp" value={contact.no_hp || ''} onChange={(event) => updateContact(index, 'no_hp', event.target.value)}/>
+                <button className="btn-secondary" type="button" onClick={() => setForm((current) => ({ ...current, kontak_it: current.kontak_it.filter((_, contactIndex) => contactIndex !== index) }))}>Hapus</button>
+              </div>
+            ))}
+            <button className="btn-secondary justify-self-start" type="button" onClick={() => setForm((current) => ({ ...current, kontak_it: [...current.kontak_it, { nama: '', no_hp: '' }] }))}>+ Tambah kontak IT</button>
+          </div>
+        </fieldset>
+        <div className="md:col-span-4 flex items-end gap-2"><button className="btn-primary flex-1" type="submit">{form.id ? 'Simpan' : 'Tambah'}</button>{form.id && <button type="button" className="btn-secondary" onClick={() => setForm(emptyForm())}>Batal</button>}</div>
         {error && <p className="text-sm text-red-600 md:col-span-4">{error}</p>}
       </form>
       <div className="mt-5 grid gap-2 sm:grid-cols-3 md:flex">
@@ -257,7 +306,7 @@ export default function RumahSakit() {
       {importStatus && <p className={`mt-3 text-sm ${importStatus.type === 'error' ? 'text-red-700' : importStatus.type === 'success' ? 'text-green-700' : 'text-body'}`} role={importStatus.type === 'error' ? 'alert' : 'status'}>{importStatus.message}</p>}
       <div className="rs-table-wrap mt-3 overflow-x-auto rounded-2xl border border-slate-200 bg-white">
         <table className="table rs-table">
-          <thead><tr><th>No</th><th>Nama</th><th>IPRS</th><th>Keramaian</th><th>Wilayah</th><th>Aktif</th><th>Aksi</th></tr></thead>
+          <thead><tr><th>No</th><th>Nama</th><th>IPRS</th><th>Kontak IT</th><th>Keramaian</th><th>Wilayah</th><th>Aktif</th><th>Aksi</th></tr></thead>
           <tbody>{pagination.rows.map((row, index) => {
             const iprsHref = toIprsHref(row.iprs)
             return (
@@ -278,6 +327,24 @@ export default function RumahSakit() {
                   row.iprs
                 )}
               </td>
+              <td data-label="Kontak IT">
+                {row.kontak_it?.length ? (
+                  <div className="grid gap-1">
+                    {row.kontak_it.map((contact, contactIndex) => (
+                      <a
+                        key={`${contact.no_hp}-${contactIndex}`}
+                        href={toWhatsAppHref(contact.no_hp)}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="font-medium text-primary-600 underline decoration-primary-500/40 underline-offset-2 hover:text-primary-700"
+                        aria-label={`Chat WhatsApp ${contact.nama || contact.no_hp}`}
+                      >
+                        {contact.nama ? `${contact.nama}: ` : ''}{contact.no_hp}
+                      </a>
+                    ))}
+                  </div>
+                ) : '-'}
+              </td>
               <td data-label="Keramaian">
                 <select aria-label={`Keramaian ${row.nama}`} className="rounded-lg border border-slate-200 px-2 py-1" value={row.tingkat_keramaian_grup} onChange={(event) => updateHospital(row, { tingkat_keramaian_grup: event.target.value }, 'Warna keramaian diperbarui')}><option value="hijau">Hijau</option><option value="kuning">Kuning</option><option value="merah">Merah</option></select> <BadgeKeramaian value={row.tingkat_keramaian_grup}/>
               </td>
@@ -286,7 +353,7 @@ export default function RumahSakit() {
                 <span className="rs-wilayah-name text-xs text-slate-400">{row.wilayah_nama || '-'}</span>
               </td>
               <td data-label="Aktif"><label className="toggle"><input aria-label={`Status aktif ${row.nama}`} type="checkbox" checked={!!row.aktif} onChange={(event) => updateHospital(row, { aktif: event.target.checked ? 1 : 0 })}/><span/></label></td>
-              <td className="rs-actions text-right" data-label="Aksi"><button className="btn-link" onClick={() => setForm({ ...row })}>Edit</button><button className="btn-link text-red-600" onClick={() => setDeleteId(row.id)}>Hapus</button></td>
+              <td className="rs-actions text-right" data-label="Aksi"><button className="btn-link" onClick={() => setForm({ ...row, kontak_it: row.kontak_it || [] })}>Edit</button><button className="btn-link text-red-600" onClick={() => setDeleteId(row.id)}>Hapus</button></td>
             </tr>
           )})}</tbody>
         </table>

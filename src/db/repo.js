@@ -66,10 +66,10 @@ export const repo = {
   updateJabatan: (id, nama) => cachedCallApi('updateJabatan', { id, nama }),
   deleteJabatan: (id) => cachedCallApi('deleteJabatan', { id }),
 
-  addRS: (nama, iprs, grup, wilayahId, aktif) =>
-    cachedCallApi('addRS', { nama, iprs, grup, wilayahId, aktif }),
-  updateRS: (id, nama, iprs, grup, wilayahId, aktif) =>
-    cachedCallApi('updateRS', { id, nama, iprs, grup, wilayahId, aktif }),
+  addRS: (nama, iprs, grup, wilayahId, aktif, kontakIt = []) =>
+    cachedCallApi('addRS', { nama, iprs, grup, wilayahId, aktif, kontakIt }),
+  updateRS: (id, nama, iprs, grup, wilayahId, aktif, kontakIt = []) =>
+    cachedCallApi('updateRS', { id, nama, iprs, grup, wilayahId, aktif, kontakIt }),
   deleteRS: (id) => cachedCallApi('deleteRS', { id }),
   importRS: (rows) => cachedCallApi('importRS', { rows }),
   activeRS: () => cachedCallApi('activeRS', {}, { ttlMs: TTL_REF }),

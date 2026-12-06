@@ -194,6 +194,28 @@ describe('Turso API authentication and data access', () => {
     expect(importResponse.statusCode).toBe(200)
     expect(JSON.parse(importResponse.body).result).toEqual({ added: 1, updated: 0 })
 
+    const hospitalsResponse = await handler(makeEvent('POST', { action: 'rumahSakit' }, sessionCookie))
+    const testHospital = JSON.parse(hospitalsResponse.body).result.find((hospital) => hospital.iprs === 'IPRSTEST')
+    const updateHospitalResponse = await handler(makeEvent('POST', {
+      action: 'updateRS',
+      id: testHospital.id,
+      nama: testHospital.nama,
+      iprs: testHospital.iprs,
+      grup: testHospital.tingkat_keramaian_grup,
+      wilayahId: testHospital.wilayah_id,
+      aktif: testHospital.aktif,
+      kontakIt: [
+        { nama: 'Helpdesk', no_hp: '08123456789' },
+        { nama: 'On-call', no_hp: '+6281234567890' },
+      ],
+    }, sessionCookie))
+    expect(updateHospitalResponse.statusCode).toBe(200)
+    const updatedHospitals = await handler(makeEvent('POST', { action: 'rumahSakit' }, sessionCookie))
+    expect(JSON.parse(updatedHospitals.body).result.find((hospital) => hospital.id === testHospital.id).kontak_it).toEqual([
+      { nama: 'Helpdesk', no_hp: '08123456789' },
+      { nama: 'On-call', no_hp: '+6281234567890' },
+    ])
+
     const addBookmarkResponse = await handler(makeEvent('POST', {
       action: 'addBookmark',
       nama: 'SIMRS Pusat',
@@ -392,7 +414,8 @@ describe('Turso API authentication and data access', () => {
 
     const backupResponse = await handler(makeEvent('POST', { action: 'backupExport' }, sessionCookie))
     const backup = JSON.parse(backupResponse.body).result
-    expect(backup.version).toBe(4)
+    expect(backup.version).toBe(5)
+    expect(JSON.parse(backup.tables.rumah_sakit.find((hospital) => hospital.id === testHospital.id).kontak_it)).toHaveLength(2)
     expect(backup.tables.user).toHaveLength(8)
     expect(backup.tables.user.find((user) => user.id === dispatcher.id).login_account_id).toBe(accountRows[0].id)
     expect(backup.tables.jadwal_jaga_v2).toHaveLength(1)
@@ -421,6 +444,8 @@ describe('Turso API authentication and data access', () => {
       data: backup,
     }, sessionCookie))
     expect(restoreResponse.statusCode).toBe(200)
+    const restoredHospitals = await handler(makeEvent('POST', { action: 'rumahSakit' }, sessionCookie))
+    expect(JSON.parse(restoredHospitals.body).result.find((hospital) => hospital.id === testHospital.id).kontak_it).toHaveLength(2)
     const restoredBookmarks = await handler(makeEvent('POST', { action: 'bookmarks' }, sessionCookie))
     expect(JSON.parse(restoredBookmarks.body).result).toHaveLength(1)
     const restoredKendala = await handler(makeEvent('POST', { action: 'kendalaRS' }, sessionCookie))
